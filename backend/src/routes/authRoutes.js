@@ -408,7 +408,7 @@ router.post('/login', loginLimiter, async (req, res) => {
     if (requestedPortal && allUserRoles.includes(requestedPortal)) {
         authorized = true; 
     } 
-    else if (requestedPortal === 'MANAGER' && allUserRoles.some(role => ['CEO', 'HR_ADMIN', 'ICT_ADMIN'].includes(role))) {
+    else if (requestedPortal === 'MANAGER' && allUserRoles.some(role => ['CEO', 'HR_ADMIN', 'ICT_ADMIN', 'EXECUTIVE', 'SMT'].includes(role))) {
         authorized = true; 
     }
 

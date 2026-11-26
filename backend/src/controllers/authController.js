@@ -31,7 +31,10 @@ exports.login = async (req, res) => {
       if (requestedPortal === 'EXECUTIVE' && user.role !== 'EXECUTIVE') {
         return res.status(403).json({ message: 'Access Denied. You do not have Executive clearance.' });
       }
-      if (requestedPortal === 'MANAGER' && user.role !== 'MANAGER' && user.role !== 'HR_ADMIN' && user.role !== 'CEO' && user.role !== 'EXECUTIVE') {
+      if (requestedPortal === 'SMT' && user.role !== 'SMT') {
+        return res.status(403).json({ message: 'Access Denied. You do not have SMT clearance.' });
+      }
+      if (requestedPortal === 'MANAGER' && user.role !== 'MANAGER' && user.role !== 'HR_ADMIN' && user.role !== 'CEO' && user.role !== 'EXECUTIVE' && user.role !== 'SMT') {
         return res.status(403).json({ message: 'Access Denied. You do not have Manager clearance.' });
       }
     }

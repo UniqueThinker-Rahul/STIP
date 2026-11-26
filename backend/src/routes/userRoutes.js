@@ -171,10 +171,11 @@ router.get('/recycle-bin', roleGuard('HR_ADMIN', 'ICT_ADMIN', 'CEO'), async (req
 // GET /api/v1/users/managers (Populates HR dropdowns)
 router.get('/managers', async (req, res) => {
   try {
-    const managerRoles = ['MANAGER', 'HR_ADMIN', 'CEO'];
+    const managerRoles = ['MANAGER', 'HR_ADMIN', 'CEO', 'SMT', 'EXECUTIVE'];
     
     const managers = await User.find({
-      'employmentDetails.isDeleted': { $ne: true },$or: [
+      'employmentDetails.isDeleted': { $ne: true },
+      $or: [
         { 'security.role': { $in: managerRoles } },
         { 'security.secondaryRoles': { $in: managerRoles } }
       ]
@@ -192,7 +193,8 @@ router.get('/managers', async (req, res) => {
 router.get('/executives', roleGuard('HR_ADMIN', 'ADMIN', 'ICT_ADMIN', 'admin'), async (req, res) => {
   try {
     const executives = await User.find({
-      'employmentDetails.isDeleted': { $ne: true },$or: [
+      'employmentDetails.isDeleted': { $ne: true },
+      $or: [
         { 'security.role': 'EXECUTIVE' },
         { 'security.secondaryRoles': 'EXECUTIVE' },
         { 'role': 'EXECUTIVE' } 
@@ -205,6 +207,27 @@ router.get('/executives', roleGuard('HR_ADMIN', 'ADMIN', 'ICT_ADMIN', 'admin'), 
   } catch (error) {
     console.error("Error fetching executives:", error);
     res.status(500).json({ message: 'Error fetching executives.' });
+  }
+});
+
+// GET /api/v1/users/smt (Declared before /:id so Express does not treat "smt" as an ObjectId)
+router.get('/smt', async (req, res) => {
+  try {
+    const smtMembers = await User.find({
+      'employmentDetails.isDeleted': { $ne: true },
+      'employmentDetails.isActive': { $ne: false },
+      $or: [
+        { 'security.role': 'SMT' },
+        { 'security.secondaryRoles': 'SMT' }
+      ]
+    })
+      .select('personalDetails.firstName personalDetails.lastName employmentDetails.jobTitle employeeId security.role security.secondaryRoles')
+      .lean();
+
+    res.json({ data: smtMembers });
+  } catch (error) {
+    console.error('Error fetching SMT members:', error);
+    res.status(500).json({ message: 'Error fetching SMT members.' });
   }
 });
 

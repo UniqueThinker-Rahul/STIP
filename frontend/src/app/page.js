@@ -67,6 +67,8 @@ export default function UnifiedLogin() {
         else if (activeRole === 'ICT_ADMIN') router.push('/dashboard/ict');
         // 👇 ADDED: Executive Member Route Support
         else if (activeRole === 'EXECUTIVE') router.push('/dashboard/executive/disciplinary/appraisals');
+        // 🚨 FIXED: Route directly to referrals since there is no dashboard page
+        else if (activeRole === 'SMT') router.push('/dashboard/smt/referrals'); 
         else router.push('/dashboard/manager');
       }
     } catch (err) {
@@ -126,8 +128,8 @@ export default function UnifiedLogin() {
               Click your role to open the correct panel. Use the switcher bar at the top to move between panels instantly.
             </p>
 
-            {/* 🚨 ADJUSTED: Grid changed to 3 columns on medium screens to perfectly fit the 6 buttons symmetrically */}
-            <div className="grid grid-cols-2 md:grid-cols-3 gap-3 mb-8">
+            {/* 🚨 ADJUSTED: Grid changed to 3 or 4 columns to fit the 7 roles symmetrically */}
+            <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3 mb-8">
               
               <button onClick={() => selectRole('MANAGER', 'Line Manager')} className="bg-[#F5F3EE] border-2 border-[#E2DDD4] rounded-2xl p-4 flex flex-col items-center justify-center cursor-pointer hover:border-[#0D2B55] hover:bg-[#EFF6FF] hover:-translate-y-1 hover:shadow-lg transition-all">
                 <span className="text-3xl mb-2">👥</span>
@@ -147,7 +149,12 @@ export default function UnifiedLogin() {
                 <span className="bg-[#FEF3C7] text-[#92400E] text-[9px] font-bold px-2 py-1 rounded-full uppercase tracking-wider mt-3">Approve</span>
               </button>
 
-              {/* 👇 ADDED: Executive Member Button (Fits seamlessly in the styling architecture) */}
+              <button onClick={() => selectRole('SMT', 'Senior Management Team')} className="bg-[#F5F3EE] border-2 border-[#E2DDD4] rounded-2xl p-4 flex flex-col items-center justify-center cursor-pointer hover:border-[#0D2B55] hover:bg-[#EFF6FF] hover:-translate-y-1 hover:shadow-lg transition-all">
+                <span className="text-3xl mb-2">🏛️</span>
+                <span className="text-xs font-bold text-[#0D2B55] leading-tight">SMT</span>
+                <span className="bg-[#E0E7FF] text-[#3730A3] text-[9px] font-bold px-2 py-1 rounded-full uppercase tracking-wider mt-3">Governance</span>
+              </button>
+
               <button onClick={() => selectRole('EXECUTIVE', 'Executive Member')} className="bg-[#F5F3EE] border-2 border-[#E2DDD4] rounded-2xl p-4 flex flex-col items-center justify-center cursor-pointer hover:border-[#0D2B55] hover:bg-[#EFF6FF] hover:-translate-y-1 hover:shadow-lg transition-all">
                 <span className="text-3xl mb-2">👔</span>
                 <span className="text-xs font-bold text-[#0D2B55] leading-tight">Executive<br/>Member</span>

@@ -33,12 +33,12 @@ const userSchema = new mongoose.Schema({
   security: {
     role: {
       type: String,
-      enum: ['EMPLOYEE', 'MANAGER', 'HR_ADMIN', 'CEO', 'ICT_ADMIN', 'EXECUTIVE'],
+      enum: ['EMPLOYEE', 'MANAGER', 'HR_ADMIN', 'CEO', 'ICT_ADMIN', 'EXECUTIVE', 'SMT'],
       default: 'EMPLOYEE'
     },
     secondaryRoles: [{
       type: String,
-      enum: ['EMPLOYEE', 'MANAGER', 'HR_ADMIN', 'CEO', 'ICT_ADMIN', 'EXECUTIVE']
+      enum: ['EMPLOYEE', 'MANAGER', 'HR_ADMIN', 'CEO', 'ICT_ADMIN', 'EXECUTIVE', 'SMT']
     }],
     isFirstLogin: {
       type: Boolean,

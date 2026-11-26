@@ -5,22 +5,34 @@ const path = require('path');
 const fs = require('fs');
 
 // Consolidated all controller imports into one clean object
-const { 
-  createCase, 
-  getEmployeeCases, 
-  getMyCases, 
-  getPropertiesToRetrieve, 
-  submitToHR, 
-  deleteDraft, 
+const {
+  createCase,
+  getEmployeeCases,
+  getMyCases,
+  getPropertiesToRetrieve,
+  submitToHR,
+  deleteDraft,
   toggleSeriousFlag,
-  getCaseById, 
+  getCaseById,
   updateCase,
-  createCounselling, 
-  getMyCounsellings
+  getHrQueue,
+  acknowledgeSeriousAlert,
+  recordInvestigation,
+  issueOfficialNotice,
+  recordEmployeeResponse,
+  proceedWithoutResponse,
+  saveJuryDetails,
+  forwardCaseToSmt,
+  forwardCaseToCeo,
+  submitSmtRecommendation,
+  recordCeoDecision,
+  createCounselling,
+  getMyCounsellings,
+  getAllCounsellings
 } = require('../controllers/disciplinaryController');
 
-const { authGuard } = require('../middleware/auth'); 
-const { getAllCounsellings } = require('../controllers/disciplinaryController');
+const { authGuard } = require('../middleware/auth');
+
 // Ensure uploads directory exists for file uploads
 const uploadDir = path.join(__dirname, '../uploads');
 if (!fs.existsSync(uploadDir)) {
@@ -51,12 +63,25 @@ router.get('/hr/counselling', authGuard, getAllCounsellings);
 // ================= STATIC ROUTES ================= //
 router.get('/my-cases', authGuard, getMyCases);
 router.get('/properties', authGuard, getPropertiesToRetrieve);
+router.get('/hr-queue', authGuard, getHrQueue);
 router.post('/', authGuard, upload.array('files', 10), createCase);
+
+// ================= HR QUEUE WORKFLOW ROUTES ================= //
+router.post('/hr-queue/:id/acknowledge', authGuard, acknowledgeSeriousAlert);
+router.post('/hr-queue/:id/investigate', authGuard, recordInvestigation);
+router.post('/hr-queue/:id/issue-notice', authGuard, issueOfficialNotice);
+router.post('/hr-queue/:id/record-response', authGuard, recordEmployeeResponse);
+router.post('/hr-queue/:id/proceed-no-response', authGuard, proceedWithoutResponse);
+router.post('/hr-queue/:id/jury', authGuard, saveJuryDetails);
+router.post('/hr-queue/:id/forward-smt', authGuard, forwardCaseToSmt);
+router.post('/hr-queue/:id/forward-ceo', authGuard, forwardCaseToCeo);
 
 // ================= PARAMETERIZED ROUTES ================= //
 router.get('/employee/:employeeId', authGuard, getEmployeeCases);
 router.patch('/:id/submit', authGuard, submitToHR);
 router.patch('/:id/toggle-serious', authGuard, toggleSeriousFlag);
+router.post('/:id/smt-recommend', authGuard, submitSmtRecommendation);
+router.post('/:id/record-decision', authGuard, recordCeoDecision);
 router.delete('/:id', authGuard, deleteDraft);
 router.get('/:id', authGuard, getCaseById);
 router.put('/:id', authGuard, upload.array('files', 10), updateCase);

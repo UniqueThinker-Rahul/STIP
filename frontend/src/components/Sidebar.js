@@ -166,20 +166,6 @@ export default function Sidebar({ role, isOpen, setIsOpen, user }) {
       }
     ],
     EXECUTIVE: [
-      // {
-      //   category: 'Overview',
-      //   items: [
-      //     { name: 'Dashboard', href: '/dashboard/executive', icon: Home }
-      //   ]
-      // },
-      // {
-      //   category: 'Portfolio',
-      //   items: [
-      //     { name: 'My Portfolio', href: '/dashboard/executive/portfolio', icon: Network },
-      //     { name: 'Portfolio Appraisals', href: '/dashboard/executive/appraisals', icon: CheckCircle },
-      //     { name: 'Portfolio Discipline', href: '/dashboard/executive/discipline', icon: Users }
-      //   ]
-      // },
       {
         category: 'Overview',
         items: [
@@ -189,28 +175,17 @@ export default function Sidebar({ role, isOpen, setIsOpen, user }) {
           { name: 'Portfolio Discipline', href: '/dashboard/executive/disciplinary/discipline', icon: Scale },
           { name: 'How it works', href: '/dashboard/executive/disciplinary/help', icon: Info }
         ]
-    //   },
-    //   {
-    //     category: 'Help',
-    //     items: [
-    //       { name: 'How it works', href: '/dashboard/executive/help', icon: HelpCircle }
-    //     ]
        }
      ],
     SMT: [
-      {
-        category: 'Main Menu',
-        items: [
-          { name: 'Dashboard', href: '/dashboard/smt', icon: Home }
-        ]
-      },
+      // 🚨 FIXED: Removed the Dashboard route/link entirely.
       {
         category: 'Disciplinary Management',
         items: [
-          { name: 'SMT Referrals', href: '/dashboard/smt/disciplinary/referrals', icon: Landmark },
-          { name: 'Recommended', href: '/dashboard/smt/disciplinary/recommended', icon: CheckSquare },
-          { name: 'Table of Charges', href: '/dashboard/smt/disciplinary/charges', icon: Scale },
-          { name: 'How it works', href: '/dashboard/smt/disciplinary/help', icon: Info }
+          { name: 'SMT Referrals', href: '/dashboard/smt/referrals', icon: Landmark },
+          { name: 'Recommended', href: '/dashboard/smt/recommended', icon: CheckSquare },
+          { name: 'Table of Charges', href: '/dashboard/smt/charges', icon: Scale },
+          { name: 'How it works', href: '/dashboard/smt/help', icon: Info }
         ]
       }
     ],

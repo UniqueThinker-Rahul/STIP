@@ -4,6 +4,19 @@ const Appraisal = require('../models/Appraisal');
 const User = require('../models/User');
 const { authGuard, roleGuard } = require('../middleware/auth');
 
+const getProRata = (hireDate, year) => {
+  if (!hireDate) return { months: 0, proRata: 0 };
+  const dateStr = String(hireDate instanceof Date ? hireDate.toISOString() : hireDate).slice(0, 10);
+  const [y, m] = dateStr.split('-').map(Number);
+  if (!y || !m) return { months: 0, proRata: 0 };
+  const targetYear = Number(year);
+  let months;
+  if (y < targetYear) months = 12;
+  else if (y > targetYear) months = 0;
+  else months = 13 - m;
+  return { months, proRata: Number((months / 12).toFixed(3)) };
+};
+
 // Secure the entire reporting module
 router.use(authGuard);
 router.use(roleGuard('HR_ADMIN', 'CEO', 'ICT_ADMIN'));
@@ -38,9 +51,9 @@ router.get('/distribution', async (req, res) => {
     const totalSubmitted = appraisals.length;
     // Calculate the percentage of staff receiving 1.3
     const exceedsPercentage = totalSubmitted > 0 ? (exceedsCount / totalSubmitted) * 100 : 0;
-    
+
     // The Critical SRS System Flag
-    const capWarningTriggered = exceedsPercentage > 5.0; 
+    const capWarningTriggered = exceedsPercentage > 5.0;
 
     res.json({
       totalSubmitted,
@@ -62,7 +75,7 @@ router.get('/completion', async (req, res) => {
     const { year, quarter } = req.query;
 
     // 1. Get all active staff (excluding CEO who doesn't get STIP)
-    const activeStaff = await User.find({ 
+    const activeStaff = await User.find({
       'employmentDetails.isActive': true,
       'security.role': { $ne: 'CEO' }
     }).select('employeeId personalDetails employmentDetails.reportingTo');
@@ -77,7 +90,7 @@ router.get('/completion', async (req, res) => {
     const completedEmployeeIds = completedAppraisals.map(app => app.employeeId.toString());
 
     // 3. Filter out who is missing
-    const unappraisedStaff = activeStaff.filter(staff => 
+    const unappraisedStaff = activeStaff.filter(staff =>
       !completedEmployeeIds.includes(staff._id.toString())
     );
 
@@ -103,7 +116,7 @@ router.get('/criteria', async (req, res) => {
     // MongoDB Aggregation to get the average rating for each specific behavior
     const criteriaAverages = await Appraisal.aggregate([
       { $match: { 'period.year': Number(year), 'period.quarter': quarter, 'workflow.status': { $ne: 'DRAFT' } } },
-      { 
+      {
         $group: {
           _id: null,
           avgDeliveredResults: { $avg: '$scores.deliveredResults.rating' },

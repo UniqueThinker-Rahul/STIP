@@ -35,7 +35,8 @@ const ROLE_COLOURS = {
   'HR_ADMIN': { bg: '#DBEAFE', fg: '#1E40AF', label: 'HR Admin' },
   'CEO': { bg: '#EDE9FE', fg: '#4C1D95', label: 'CEO' },
   'ICT_ADMIN': { bg: '#D1FAE5', fg: '#065F46', label: 'ICT Admin' },
-  'EXECUTIVE': { bg: '#FFE4E6', fg: '#9F1239', label: 'Executive Member' } 
+  'EXECUTIVE': { bg: '#FFE4E6', fg: '#9F1239', label: 'Executive Member' },
+  'SMT': { bg: '#F3E8FF', fg: '#6B21A8', label: 'SMT' } // NEW: SMT Role Added
 };
 
 const ALL_ROLES = [
@@ -44,7 +45,8 @@ const ALL_ROLES = [
   { id: 'HR_ADMIN', label: 'HR Admin' },
   { id: 'CEO', label: 'CEO' },
   { id: 'ICT_ADMIN', label: 'ICT Admin' },
-  { id: 'EXECUTIVE', label: 'Executive Member' } 
+  { id: 'EXECUTIVE', label: 'Executive Member' },
+  { id: 'SMT', label: 'SMT' } // NEW: SMT Role Added
 ];
 
 const SearchableFilterDropdown = ({ value, onChange, options, placeholder, widthClass }) => {
@@ -655,7 +657,8 @@ export default function StaffManagement() {
               { value: 'EMPLOYEE', label: 'Staff / Employee' },
               { value: 'MANAGER', label: 'Line Manager' },
               { value: 'HR_ADMIN', label: 'HR Admin' },
-              { value: 'EXECUTIVE', label: 'Executive Member' }, 
+              { value: 'EXECUTIVE', label: 'Executive Member' },
+              { value: 'SMT', label: 'SMT' }, // NEW: SMT Role Added
               { value: 'CEO', label: 'CEO' },
               { value: 'ICT_ADMIN', label: 'ICT Admin' }
             ]}
