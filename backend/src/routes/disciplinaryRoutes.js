@@ -7,9 +7,11 @@ const fs = require('fs');
 // Consolidated all controller imports into one clean object
 const {
   createCase,
+  getCaseEligibilityPreview,
   getEmployeeCases,
   getMyCases,
   getPropertiesToRetrieve,
+  savePropertyRetrieval,
   submitToHR,
   deleteDraft,
   toggleSeriousFlag,
@@ -28,7 +30,9 @@ const {
   recordCeoDecision,
   createCounselling,
   getMyCounsellings,
-  getAllCounsellings
+  getAllCounsellings,
+  getAllCasesForIctAdmin,
+  deleteCaseByIctAdmin
 } = require('../controllers/disciplinaryController');
 
 const { authGuard } = require('../middleware/auth');
@@ -63,7 +67,9 @@ router.get('/hr/counselling', authGuard, getAllCounsellings);
 // ================= STATIC ROUTES ================= //
 router.get('/my-cases', authGuard, getMyCases);
 router.get('/properties', authGuard, getPropertiesToRetrieve);
+router.put('/properties/:id', authGuard, savePropertyRetrieval);
 router.get('/hr-queue', authGuard, getHrQueue);
+router.get('/all-cases', authGuard, getAllCasesForIctAdmin);
 router.post('/', authGuard, upload.array('files', 10), createCase);
 
 // ================= HR QUEUE WORKFLOW ROUTES ================= //
@@ -76,7 +82,11 @@ router.post('/hr-queue/:id/jury', authGuard, saveJuryDetails);
 router.post('/hr-queue/:id/forward-smt', authGuard, forwardCaseToSmt);
 router.post('/hr-queue/:id/forward-ceo', authGuard, forwardCaseToCeo);
 
+// ================= ICT ADMIN RETENTION / PURGE ROUTES ================= //
+router.delete('/purge/:id', authGuard, deleteCaseByIctAdmin);
+
 // ================= PARAMETERIZED ROUTES ================= //
+router.get('/employee/:employeeId/eligibility', authGuard, getCaseEligibilityPreview);
 router.get('/employee/:employeeId', authGuard, getEmployeeCases);
 router.patch('/:id/submit', authGuard, submitToHR);
 router.patch('/:id/toggle-serious', authGuard, toggleSeriousFlag);

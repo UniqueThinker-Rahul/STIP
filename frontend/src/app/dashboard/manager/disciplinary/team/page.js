@@ -3,7 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { 
-  AlertTriangle, Loader2
+  AlertTriangle, Loader2, X, CheckSquare, Check
 } from 'lucide-react';
 import api from '../../../../../lib/api';
 
@@ -46,19 +46,6 @@ const DEFAULT_CASES = [
   }
 ];
 
-const DEFAULT_PROPERTIES = [
-  {
-    _id: 'mock-prop-1042',
-    caseId: 'DC-1042',
-    employeeName: 'Rehnio Alfons',
-    jobTitle: 'Terminal Operator',
-    department: 'Terminals',
-    returnedCount: 0,
-    totalCount: 5,
-    statusText: 'Not started'
-  }
-];
-
 export default function MyTeamDisciplinary() {
   const router = useRouter();
   
@@ -66,26 +53,37 @@ export default function MyTeamDisciplinary() {
   const [showTooltip, setShowTooltip] = useState(false);
   const [cases, setCases] = useState([]);
   const [properties, setProperties] = useState([]);
+  const [masterPropertyItems, setMasterPropertyItems] = useState([]);
   const [loading, setLoading] = useState(true);
+
+  // Property retrieval modal state
+  const [activePropertyCase, setActivePropertyCase] = useState(null);
+  const [checklistDraft, setChecklistDraft] = useState([]);
+  const [savingProperty, setSavingProperty] = useState(false);
+  const [propertyError, setPropertyError] = useState('');
 
   useEffect(() => {
     const fetchCasesData = async () => {
       try {
         setLoading(true);
-        const [casesRes, propRes] = await Promise.all([
+        const [casesRes, propRes, masterItemsRes] = await Promise.all([
           api.get('/disciplinary/my-cases').catch(() => ({ data: { data: [] } })),
-          api.get('/disciplinary/properties').catch(() => ({ data: { data: [] } }))
+          api.get('/disciplinary/properties').catch(() => ({ data: { data: [] } })),
+          api.get('/property-items').catch(() => ({ data: { data: [] } }))
         ]);
         
         const fetchedCases = casesRes.data?.data || [];
         const fetchedProps = propRes.data?.data || [];
+        const fetchedMasterItems = masterItemsRes.data?.data || [];
         
         setCases(fetchedCases.length > 0 ? fetchedCases : DEFAULT_CASES);
-        setProperties(fetchedProps.length > 0 ? fetchedProps : DEFAULT_PROPERTIES);
+        setProperties(Array.isArray(fetchedProps) ? fetchedProps : []);
+        setMasterPropertyItems(Array.isArray(fetchedMasterItems) ? fetchedMasterItems : []);
       } catch (e) { 
         console.error(e); 
         setCases(DEFAULT_CASES);
-        setProperties(DEFAULT_PROPERTIES);
+        setProperties([]);
+        setMasterPropertyItems([]);
       } finally { 
         setLoading(false); 
       }
@@ -197,24 +195,124 @@ export default function MyTeamDisciplinary() {
     );
   };
 
-  // Derive Dismissed Employees dynamically into the properties array
+  // Derive Dismissed Employees dynamically from real closed dismissal cases (if any not returned by /properties)
   const derivedProperties = cases
-    .filter(c => c.status === 'CLOSED' && (c.ceoDecision?.finalAction === 'Dismissal' || c.ceoDecision?.finalAction?.includes('Dismissal')))
+    .filter((c) => {
+      if (!c?._id || String(c._id).startsWith('mock-')) return false;
+      const isClosed = c.status === 'CLOSED' || c.hrWorkflowStatus === 'CLOSED';
+      const actionStr = String(c.finalAction || c.ceoDecision?.finalAction || '').trim();
+      return isClosed && /(^D\b|dismissal)/i.test(actionStr);
+    })
     .map(c => ({
-      _id: `derived-${c._id}`,
+      _id: c._id,
       caseId: c.caseId || (c._id ? `DC-${c._id.slice(-4).toUpperCase()}` : 'DC-XXXX'),
       employeeId: c.employeeId,
       employeeName: safeExtractName(c),
       jobTitle: safeExtractJobTitle(c),
-      department: c.employeeId?.employmentDetails?.department || 'Terminals',
+      department:
+        c.employeeId?.employmentDetails?.department ||
+        c.employeeId?.employmentDetails?.officeLocation ||
+        c.employeeId?.companyCode ||
+        '—',
       returnedCount: 0,
-      totalCount: 5,
-      statusText: 'Not started'
+      totalCount: masterPropertyItems.length,
+      statusText: 'Not started',
+      retrievalStatus: 'NOT_STARTED',
+      hasSavedChecklist: false,
+      items: masterPropertyItems.map((m) => ({
+        itemId: m._id,
+        name: m.name,
+        returned: false,
+        returnedAt: null,
+        notes: ''
+      }))
     }));
 
   const existingCaseIds = new Set(properties.map(p => p.caseId));
   const uniqueDerivedProperties = derivedProperties.filter(dp => !existingCaseIds.has(dp.caseId));
-  const displayProperties = properties.length > 0 ? [...properties, ...uniqueDerivedProperties] : DEFAULT_PROPERTIES;
+  const displayProperties = [...properties, ...uniqueDerivedProperties];
+
+  const openPropertyModal = async (propCase) => {
+    setPropertyError('');
+    setActivePropertyCase(propCase);
+
+    // Fetch latest master checklist items in real time so any ICT Admin updates appear immediately on unstarted cases
+    let liveMaster = masterPropertyItems;
+    try {
+      const masterRes = await api.get('/property-items');
+      if (Array.isArray(masterRes.data?.data)) {
+        liveMaster = masterRes.data.data;
+        setMasterPropertyItems(liveMaster);
+      }
+    } catch (_err) {
+      // keep existing masterPropertyItems
+    }
+
+    const useSaved = propCase.hasSavedChecklist && Array.isArray(propCase.items) && propCase.items.length > 0;
+    const initialItems = useSaved
+      ? propCase.items.map((it) => ({
+          itemId: it.itemId || null,
+          name: it.name,
+          returned: Boolean(it.returned),
+          returnedAt: it.returnedAt || null,
+          notes: it.notes || ''
+        }))
+      : liveMaster.map((m) => ({
+          itemId: m._id,
+          name: m.name,
+          returned: false,
+          returnedAt: null,
+          notes: ''
+        }));
+
+    setChecklistDraft(initialItems);
+  };
+
+  const toggleChecklistItem = (index) => {
+    setChecklistDraft((prev) =>
+      prev.map((item, idx) =>
+        idx === index
+          ? {
+              ...item,
+              returned: !item.returned,
+              returnedAt: !item.returned ? new Date().toISOString() : null
+            }
+          : item
+      )
+    );
+  };
+
+  const updateChecklistNote = (index, value) => {
+    setChecklistDraft((prev) =>
+      prev.map((item, idx) => (idx === index ? { ...item, notes: value } : item))
+    );
+  };
+
+  const handleSavePropertyChecklist = async () => {
+    if (!activePropertyCase || savingProperty) return;
+    try {
+      setSavingProperty(true);
+      setPropertyError('');
+      const res = await api.put(`/disciplinary/properties/${activePropertyCase._id}`, {
+        items: checklistDraft
+      });
+      if (res.data?.success && res.data?.data) {
+        const updatedRow = res.data.data;
+        setProperties((prev) => {
+          const exists = prev.some((p) => p._id === updatedRow._id);
+          return exists
+            ? prev.map((p) => (p._id === updatedRow._id ? updatedRow : p))
+            : [updatedRow, ...prev];
+        });
+        setActivePropertyCase(null);
+      }
+    } catch (err) {
+      console.error('Failed to save property checklist:', err);
+      setPropertyError(err?.response?.data?.message || 'Failed to save property retrieval checklist.');
+    } finally {
+      setSavingProperty(false);
+    }
+  };
 
   if (loading) {
     return (
@@ -461,16 +559,24 @@ export default function MyTeamDisciplinary() {
                     <div className="text-[11px] text-[#8C827A] mt-0.5">{p.jobTitle || safeExtractJobTitle(p)}</div>
                   </td>
                   <td className="px-6 py-4 text-xs text-slate-800 font-medium">
-                    {p.department || p.employeeId?.employmentDetails?.department || 'Terminals'}
+                    {p.department || p.employeeId?.employmentDetails?.department || '—'}
                   </td>
                   <td className="px-6 py-4">
-                    <span className="bg-slate-100 text-slate-600 text-[10px] font-medium px-2.5 py-0.5 rounded-full">
+                    <span className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full ${
+                      p.retrievalStatus === 'COMPLETED'
+                        ? 'bg-[#DCFCE7] text-[#15803D]'
+                        : p.retrievalStatus === 'IN_PROGRESS'
+                          ? 'bg-[#FEF3C7] text-[#B45309]'
+                          : 'bg-slate-100 text-slate-600 font-medium'
+                    }`}>
                       {p.statusText || 'Not started'}
                     </span>
                   </td>
                   <td className="px-6 py-4 text-right">
                     <button 
                       type="button"
+                      onClick={() => openPropertyModal(p)}
+                      title="Tick off company property returned by this dismissed employee"
                       className="bg-[#0D2B55] hover:bg-[#153B70] text-white text-xs font-bold px-4 py-1.5 rounded-lg shadow-xs flex items-center gap-1.5 ml-auto transition-colors cursor-pointer"
                     >
                       Retrieve property
@@ -488,6 +594,144 @@ export default function MyTeamDisciplinary() {
           </table>
         </div>
       </div>
+
+      {/* Retrieve Property Checklist Modal */}
+      {activePropertyCase && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
+          <div className="bg-white rounded-xl shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-150">
+            {/* Modal Header */}
+            <div className="px-6 py-4 border-b border-[#E2DDD4] flex items-center justify-between bg-[#FAF8F4] shrink-0">
+              <div>
+                <h3 className="font-bold text-[#0D2B55] text-[16px]">
+                  Retrieve company property — {activePropertyCase.caseId}
+                </h3>
+                <p className="text-[11px] text-[#7C746C] mt-0.5">
+                  {activePropertyCase.employeeName} · {activePropertyCase.jobTitle} ({activePropertyCase.department})
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActivePropertyCase(null)}
+                disabled={savingProperty}
+                className="p-1 text-slate-400 hover:text-slate-600 rounded transition-colors cursor-pointer"
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div className="p-6 overflow-y-auto flex-1 space-y-4">
+              {propertyError && (
+                <div className="p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-lg text-xs font-medium">
+                  {propertyError}
+                </div>
+              )}
+
+              {/* Summary Progress Bar */}
+              <div className="flex items-center justify-between bg-[#FAF8F4] border border-[#E2DDD4] rounded-lg px-4 py-3 text-xs">
+                <div className="flex items-center gap-2 font-semibold text-[#0D2B55]">
+                  <CheckSquare size={15} />
+                  <span>
+                    {checklistDraft.filter((it) => it.returned).length} of {checklistDraft.length} items returned
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const allReturned = checklistDraft.length > 0 && checklistDraft.every((it) => it.returned);
+                    const now = new Date().toISOString();
+                    setChecklistDraft((prev) =>
+                      prev.map((it) => ({
+                        ...it,
+                        returned: !allReturned,
+                        returnedAt: !allReturned ? (it.returnedAt || now) : null
+                      }))
+                    );
+                  }}
+                  className="text-xs font-bold text-[#0D2B55] hover:underline cursor-pointer"
+                >
+                  {checklistDraft.length > 0 && checklistDraft.every((it) => it.returned)
+                    ? 'Uncheck all'
+                    : 'Mark all returned'}
+                </button>
+              </div>
+
+              {/* Dynamic Property Items List */}
+              {checklistDraft.length === 0 ? (
+                <div className="py-8 text-center text-xs text-slate-500 border border-dashed border-[#D5CEBF] rounded-lg">
+                  No company property items configured in ICT Settings.
+                </div>
+              ) : (
+                <div className="border border-[#E2DDD4] rounded-lg divide-y divide-[#F0EDE6] overflow-hidden">
+                  {checklistDraft.map((item, idx) => (
+                    <div
+                      key={`${item.itemId || idx}-${item.name}`}
+                      className={`p-3.5 transition-colors ${item.returned ? 'bg-emerald-50/40' : 'bg-white'}`}
+                    >
+                      <div className="flex items-center justify-between gap-3 flex-wrap">
+                        <label className="flex items-center gap-2.5 cursor-pointer select-none flex-1 min-w-[200px]">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(item.returned)}
+                            onChange={() => toggleChecklistItem(idx)}
+                            className="w-4 h-4 accent-[#0D2B55] rounded cursor-pointer"
+                          />
+                          <span className="text-xs font-bold text-[#0D2B55] w-5">{idx + 1}.</span>
+                          <span className={`text-xs font-medium ${item.returned ? 'text-emerald-900' : 'text-slate-800'}`}>
+                            {item.name}
+                          </span>
+                        </label>
+
+                        {item.returned && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#DCFCE7] text-[#15803D] text-[10px] font-bold">
+                            <Check size={11} />
+                            Returned
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="mt-2 pl-7">
+                        <input
+                          type="text"
+                          value={item.notes || ''}
+                          onChange={(e) => updateChecklistNote(idx, e.target.value)}
+                          placeholder="Optional note (e.g. serial no., condition, or not issued)..."
+                          className="w-full bg-[#FAF8F4] border border-[#E2DDD4] rounded-md px-2.5 py-1.5 text-[11px] text-slate-700 placeholder:text-slate-400 focus:outline-none focus:border-[#0D2B55]"
+                        />
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <p className="text-[11px] text-[#8C827A]">
+                Checklist items are maintained by ICT Admin in Settings. Once saved, recorded items are preserved on this case.
+              </p>
+            </div>
+
+            {/* Modal Footer */}
+            <div className="px-6 py-4 border-t border-[#E2DDD4] bg-[#FAF8F4] flex items-center justify-end gap-2.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setActivePropertyCase(null)}
+                disabled={savingProperty}
+                className="px-4 py-2 bg-white border border-[#D5CEBF] hover:bg-slate-50 text-slate-700 text-xs font-semibold rounded-lg cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleSavePropertyChecklist}
+                disabled={savingProperty}
+                className="px-5 py-2 bg-[#0D2B55] hover:bg-[#153B70] text-white text-xs font-bold rounded-lg shadow-xs cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
+              >
+                {savingProperty && <Loader2 size={13} className="animate-spin" />}
+                <span>Save property checklist</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Floating Buttons: Help & Guided Tour */}
       <div className="fixed bottom-6 right-6 flex flex-col items-end gap-2 z-40">

@@ -113,6 +113,7 @@ app.use('/api/v1/disciplinary', require('./routes/disciplinaryRoutes'));
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 app.use('/api/v1/hr-queue', hrQueueRoutes);
 app.use('/api/v1/offences', offenceRoutes);
+app.use('/api/v1/property-items', require('./routes/propertyRoutes'));
 
 // GET /api/v1/config/dropdowns
 app.get('/api/v1/config/dropdowns', async (req, res) => {

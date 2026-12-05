@@ -26,6 +26,7 @@ export default function AddNewStaff() {
   const [companyCodes, setCompanyCodes] = useState([]);
   const [officeLocations, setOfficeLocations] = useState([]);
   const [jobTitles, setJobTitles] = useState([]);
+  const [defaultPassword, setDefaultPassword] = useState('STIP@2026');
 
   const [successModalOpen, setSuccessModalOpen] = useState(false);
   const [successDetail, setSuccessDetail] = useState('');
@@ -64,16 +65,25 @@ export default function AddNewStaff() {
   const fetchInitialData = async () => {
     try {
       // 🚨 UPGRADED: Fetch the active executives alongside managers
-      const [mgrRes, execRes, configRes] = await Promise.all([
+      const [mgrRes, execRes, configRes, defaultPwdRes] = await Promise.all([
         api.get('/users/managers'),
         api.get('/users/executives').catch(() => ({ data: { data: [] } })),
-        api.get('/config/dropdowns').catch(() => ({ data: { data: {} } }))
+        api.get('/config/dropdowns').catch(() => ({ data: { data: {} } })),
+        api.get('/config/default-password').catch(() => ({ data: {} }))
       ]);
 
       setManagerList(mgrRes.data?.data || []);
       setExecutiveList(execRes.data?.data || []); // Save to state
 
       const configData = configRes.data?.data || {};
+      const localPwd = typeof window !== 'undefined' ? localStorage.getItem('stip_admin_default_pwd') : null;
+      const backendDefaultPwd =
+        defaultPwdRes.data?.data?.defaultPassword ||
+        defaultPwdRes.data?.defaultPassword ||
+        configData.defaultPassword ||
+        localPwd ||
+        'STIP@2026';
+      setDefaultPassword(backendDefaultPwd);
 
       setCompanyCodes(configData.companyCodes || ['FSM', 'CDU', 'NAR', 'GUM']);
       setOfficeLocations(configData.officeLocations || ['Headquarters', 'Branch A', 'Branch B']);
@@ -155,7 +165,7 @@ export default function AddNewStaff() {
         reportingTo: isExecutive ? null : (mgrId || null),
         executiveTo: isExecutive ? null : (execId || null),
         email: generatedEmail,
-        password: "Password123!",
+        password: defaultPassword,
         isActive: true,
         prorateValue: prMonths
       };
@@ -527,7 +537,7 @@ export default function AddNewStaff() {
                   <span className="text-[#059669] font-[800] shrink-0">2.</span> Line manager can immediately initiate Q3 appraisal.
                 </div>
                 <div className="flex gap-[10px] items-start text-[12px] text-[#0f1923]">
-                  <span className="text-[#059669] font-[800] shrink-0">3.</span> A temporary password (Password123!) is generated for the employee portal access.
+                  <span className="text-[#059669] font-[800] shrink-0">3.</span> A temporary password ({defaultPassword}) is generated for the employee portal access.
                 </div>
               </div>
             </div>

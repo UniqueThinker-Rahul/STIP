@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { Download, Loader2, Info, Lock } from 'lucide-react';
+import { Download, Loader2, Info, Lock, Eye, X } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import api from '../../../../lib/api';
 import usePersistentFilter from '../../../../hooks/usePersistentFilter';
@@ -22,6 +22,325 @@ const getProRata = (hireDate, year) => {
   return { months, proRata: Number((months / 12).toFixed(3)) };
 };
 
+const CRITERIA_ITEMS = [
+  {
+    key: 'deliveredResults',
+    label: 'Delivered Expected Results',
+    matches: ['Delivered Expected Results:', 'Delivered Results:'],
+    aliases: ['delivered expected results', 'delivered results', 'expected results', 'results', 'deliveredresults']
+  },
+  {
+    key: 'behaviors',
+    label: 'Demonstrated Initiative',
+    matches: ['Behaviors & Initiative:', 'Demonstrated Initiative:', 'Behaviors and Initiative:'],
+    aliases: ['demonstrated initiative', 'behaviors & initiative', 'behaviors and initiative', 'initiative', 'behaviors']
+  },
+  {
+    key: 'safeWorking',
+    label: 'Demonstrated Safe Working',
+    matches: ['Safe Working:', 'Demonstrated Safe Working:'],
+    aliases: ['demonstrated safe working', 'safe working', 'safety', 'safeworking']
+  },
+  {
+    key: 'jobCompetence',
+    label: 'Job Competence',
+    matches: ['Job Competence:'],
+    aliases: ['job competence', 'competence', 'jobcompetence']
+  },
+  {
+    key: 'dependability',
+    label: 'Dependability',
+    matches: ['Dependability:'],
+    aliases: ['dependability']
+  },
+  {
+    key: 'adaptability',
+    label: 'Adaptability',
+    matches: ['Adaptability:'],
+    aliases: ['adaptability']
+  }
+];
+
+const parseComments = (combinedString) => {
+  if (!combinedString || typeof combinedString !== 'string') return {};
+  const comments = {};
+
+  const labels = CRITERIA_ITEMS.map((item) => ({
+    key: item.key,
+    matches: item.matches
+  }));
+
+  const foundLabels = [];
+  labels.forEach((labelDef) => {
+    let bestIdx = -1;
+    let bestMatch = '';
+    for (const matchStr of labelDef.matches) {
+      const idx = combinedString.indexOf(matchStr);
+      if (idx !== -1 && (bestIdx === -1 || idx < bestIdx)) {
+        bestIdx = idx;
+        bestMatch = matchStr;
+      }
+    }
+    if (bestIdx !== -1) {
+      foundLabels.push({ key: labelDef.key, index: bestIdx, match: bestMatch });
+    }
+  });
+
+  foundLabels.sort((a, b) => a.index - b.index);
+
+  foundLabels.forEach((label, i) => {
+    const start = label.index + label.match.length;
+    if (i + 1 < foundLabels.length) {
+      const nextLabelIdx = foundLabels[i + 1].index;
+      let content = combinedString.substring(start, nextLabelIdx);
+      content = content.replace(/\s*\d+\.\s*$/, '');
+      comments[label.key] = content.trim();
+    } else {
+      comments[label.key] = combinedString.substring(start).trim();
+    }
+  });
+
+  return comments;
+};
+
+const formatCommentDate = (app) => {
+  const rawDate =
+    app?.updatedAt ||
+    app?.createdAt ||
+    app?.managerCommentDate ||
+    app?.commentsDate ||
+    app?.commentDate ||
+    app?.managerReviewDate ||
+    app?.reviewedAt ||
+    null;
+
+  if (!rawDate) return '—';
+  const parsed = new Date(rawDate);
+  if (Number.isNaN(parsed.getTime())) return String(rawDate);
+  return parsed.toLocaleDateString('en-GB', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric'
+  });
+};
+
+const extractCriterionComment = (app, parsedFromNarrative, criterion) => {
+  if (parsedFromNarrative[criterion.key]) {
+    return parsedFromNarrative[criterion.key];
+  }
+
+  const scoreComment =
+    app?.scores?.[criterion.key]?.comment ||
+    app?.scores?.[criterion.key]?.managerComment ||
+    app?.scores?.[criterion.key]?.justification ||
+    app?.scores?.[criterion.key]?.remarks;
+  if (typeof scoreComment === 'string' && scoreComment.trim()) {
+    return scoreComment.trim();
+  }
+
+  const candidateCollections = [
+    app?.criteriaScores,
+    app?.criteriaBreakdown,
+    app?.criteriaEvaluations,
+    app?.ratings,
+    app?.performanceCriteria
+  ];
+
+  for (const coll of candidateCollections) {
+    if (Array.isArray(coll)) {
+      const match = coll.find((c) => {
+        const title = String(c?.criterionName || c?.criterion || c?.name || c?.title || '').toLowerCase().trim();
+        const code = String(c?.code || c?.key || '').toLowerCase().trim();
+        return (
+          criterion.aliases.some((alias) => title.includes(alias)) ||
+          code === criterion.key.toLowerCase()
+        );
+      });
+      const commentText =
+        match?.managerComment ||
+        match?.comment ||
+        match?.justification ||
+        match?.notes ||
+        match?.remarks;
+      if (typeof commentText === 'string' && commentText.trim()) {
+        return commentText.trim();
+      }
+    }
+  }
+
+  return '—';
+};
+
+const extractConclusionComment = (app, hasParsedComments) => {
+  if (!app) return '—';
+  const narrative = app.narrative?.generalComments;
+  if (narrative && typeof narrative === 'string' && !hasParsedComments && narrative.trim()) {
+    return narrative.trim();
+  }
+  const fallback =
+    app?.conclusionComment ||
+    app?.overallComment ||
+    app?.managerComment ||
+    app?.conclusion ||
+    '';
+  return typeof fallback === 'string' && fallback.trim() ? fallback.trim() : '—';
+};
+
+const buildManagerCommentsRecords = (allUsers, quarterAppraisals) => {
+  const activeEmployees = allUsers.filter(
+    (u) => u.employmentDetails?.isActive && u.security?.role !== 'CEO'
+  );
+
+  return activeEmployees.map((u, idx) => {
+    const app = quarterAppraisals.find(
+      (a) => String(a.employeeId?._id || a.employeeId) === String(u._id)
+    );
+
+    const empId = u.employeeId || app?.employeeId?.employeeId || 'N/A';
+    const empName =
+      `${u.personalDetails?.firstName || ''} ${u.personalDetails?.lastName || ''}`.trim() ||
+      'Unknown Employee';
+    const jobTitle = u.employmentDetails?.jobTitle || 'N/A';
+    const deptOrCompany = u.employmentDetails?.department || u.companyCode || 'FSM';
+    const mgrName =
+      `${app?.managerId?.personalDetails?.firstName || ''} ${app?.managerId?.personalDetails?.lastName || ''}`.trim() ||
+      'Unassigned';
+    const commentDate = app ? formatCommentDate(app) : '—';
+
+    const parsedFromNarrative = app ? parseComments(app.narrative?.generalComments) : {};
+    const hasParsedComments = Object.keys(parsedFromNarrative).length > 0;
+
+    const criterionComments = {};
+    CRITERIA_ITEMS.forEach((item) => {
+      criterionComments[item.key] = app
+        ? extractCriterionComment(app, parsedFromNarrative, item)
+        : '—';
+    });
+
+    const conclusionComment = app ? extractConclusionComment(app, hasParsedComments) : '—';
+
+    return {
+      serialNo: idx + 1,
+      employeeId: empId,
+      employeeName: empName,
+      jobTitle,
+      departmentCompany: deptOrCompany,
+      managerName: mgrName,
+      commentDate,
+      criterionComments,
+      conclusionComment,
+      hasAppraisal: Boolean(app)
+    };
+  });
+};
+
+const generateStyledExcelXml = (title, columns, rows) => {
+  const sanitize = (val) => {
+    if (val === null || val === undefined) return '';
+    return String(val)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&apos;');
+  };
+
+  let xml = `<?xml version="1.0"?>
+<?mso-application progid="Excel.Sheet"?>
+<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"
+ xmlns:o="urn:schemas-microsoft-com:office:office"
+ xmlns:x="urn:schemas-microsoft-com:office:excel"
+ xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet"
+ xmlns:html="http://www.w3.org/TR/REC-html40">
+ <Styles>
+  <Style ss:ID="Header">
+   <Font ss:Bold="1" ss:Color="#FFFFFF" ss:FontName="Calibri" ss:Size="11"/>
+   <Interior ss:Color="#0D2B55" ss:Pattern="Solid"/>
+   <Alignment ss:Horizontal="Center" ss:Vertical="Center" ss:WrapText="1"/>
+   <Borders>
+    <Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#1E293B"/>
+    <Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#1E293B"/>
+   </Borders>
+  </Style>
+  <Style ss:ID="EvenRow">
+   <Font ss:Color="#1E293B" ss:FontName="Calibri" ss:Size="10"/>
+   <Interior ss:Color="#FFFFFF" ss:Pattern="Solid"/>
+   <Alignment ss:Vertical="Center" ss:WrapText="1"/>
+   <Borders>
+    <Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#E2E8F0"/>
+    <Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#E2E8F0"/>
+   </Borders>
+  </Style>
+  <Style ss:ID="OddRow">
+   <Font ss:Color="#1E293B" ss:FontName="Calibri" ss:Size="10"/>
+   <Interior ss:Color="#F8FAFC" ss:Pattern="Solid"/>
+   <Alignment ss:Vertical="Center" ss:WrapText="1"/>
+   <Borders>
+    <Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#E2E8F0"/>
+    <Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#E2E8F0"/>
+   </Borders>
+  </Style>
+  <Style ss:ID="EvenRowCenter">
+   <Font ss:Color="#1E293B" ss:FontName="Calibri" ss:Size="10"/>
+   <Interior ss:Color="#FFFFFF" ss:Pattern="Solid"/>
+   <Alignment ss:Horizontal="Center" ss:Vertical="Center"/>
+   <Borders>
+    <Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#E2E8F0"/>
+    <Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#E2E8F0"/>
+   </Borders>
+  </Style>
+  <Style ss:ID="OddRowCenter">
+   <Font ss:Color="#1E293B" ss:FontName="Calibri" ss:Size="10"/>
+   <Interior ss:Color="#F8FAFC" ss:Pattern="Solid"/>
+   <Alignment ss:Horizontal="Center" ss:Vertical="Center"/>
+   <Borders>
+    <Border ss:Position="Bottom" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#E2E8F0"/>
+    <Border ss:Position="Right" ss:LineStyle="Continuous" ss:Weight="1" ss:Color="#E2E8F0"/>
+   </Borders>
+  </Style>
+ </Styles>
+ <Worksheet ss:Name="Line Manager Comments">
+  <Table ss:DefaultRowHeight="20">
+`;
+
+  const colWidths = [45, 75, 130, 140, 100, 120, 85, 200, 200, 200, 200, 200, 200, 220];
+  colWidths.forEach((w) => {
+    xml += `   <Column ss:Width="${w}"/>\n`;
+  });
+
+  xml += `   <Row ss:Height="28" ss:StyleID="Header">\n`;
+  columns.forEach((col) => {
+    xml += `    <Cell><Data ss:Type="String">${sanitize(col)}</Data></Cell>\n`;
+  });
+  xml += `   </Row>\n`;
+
+  rows.forEach((row, rIdx) => {
+    const isOdd = rIdx % 2 === 1;
+    xml += `   <Row ss:StyleID="${isOdd ? 'OddRow' : 'EvenRow'}">\n`;
+    row.forEach((cell, cIdx) => {
+      const isNum = typeof cell === 'number' || (cIdx === 0 && !isNaN(Number(cell)));
+      const cellStyle =
+        cIdx === 0 || cIdx === 1
+          ? isOdd
+            ? 'OddRowCenter'
+            : 'EvenRowCenter'
+          : isOdd
+          ? 'OddRow'
+          : 'EvenRow';
+      xml += `    <Cell ss:StyleID="${cellStyle}"><Data ss:Type="${isNum ? 'Number' : 'String'}">${sanitize(
+        cell
+      )}</Data></Cell>\n`;
+    });
+    xml += `   </Row>\n`;
+  });
+
+  xml += `  </Table>
+ </Worksheet>
+</Workbook>`;
+
+  return xml;
+};
+
 export default function Reports() {
   const [quarters, setQuarters] = useState([]);
   const [selectedQuarterId, setSelectedQuarterId] = usePersistentFilter('reports_qtr_id', '');
@@ -34,6 +353,14 @@ export default function Reports() {
   const [loading, setLoading] = useState(true);
   const [exportingState, setExportingState] = useState({ key: null, format: null });
   const [success, setSuccess] = useState({ show: false, icon: '', title: '', detail: '' });
+
+  const [commentsViewer, setCommentsViewer] = useState({
+    open: false,
+    loading: false,
+    quarterLabel: '',
+    records: [],
+    selectedEmployeeKey: ''
+  });
 
   useEffect(() => {
     const initData = async () => {
@@ -310,6 +637,55 @@ export default function Reports() {
     }));
   };
 
+  const handleOpenCommentsViewer = async () => {
+    if (!selectedQuarterId) {
+      return setSuccess({
+        show: true,
+        icon: '⚠️',
+        title: 'Action Required',
+        detail: 'Please select a reporting quarter first.'
+      });
+    }
+
+    setCommentsViewer((prev) => ({ ...prev, open: true, loading: true }));
+
+    try {
+      const [appRes, usersRes] = await Promise.all([
+        api.get('/appraisals').catch(() => ({ data: { data: [] } })),
+        api.get('/users').catch(() => ({ data: { data: [] } }))
+      ]);
+
+      const allAppraisals = appRes.data?.data || [];
+      const allUsers = usersRes.data?.data || [];
+      const quarterAppraisals = allAppraisals.filter(
+        (app) => (app.appraisalQuarter?._id || app.appraisalQuarter) === selectedQuarterId
+      );
+
+      const qObj = quarters.find((q) => q._id === selectedQuarterId) || activeQuarterData;
+      const qLabel = qObj?.name ? `${qObj.name} (${qObj.year || ''})`.trim() : 'Selected Quarter';
+
+      const records = buildManagerCommentsRecords(allUsers, quarterAppraisals);
+      const firstKey = records.length > 0 ? `${records[0].serialNo}_${records[0].employeeId}` : '';
+
+      setCommentsViewer({
+        open: true,
+        loading: false,
+        quarterLabel: qLabel,
+        records,
+        selectedEmployeeKey: firstKey
+      });
+    } catch (err) {
+      console.error('Failed to load line manager comments', err);
+      setCommentsViewer((prev) => ({ ...prev, loading: false }));
+      setSuccess({
+        show: true,
+        icon: '❌',
+        title: 'Load Failed',
+        detail: 'Unable to fetch line manager comments for the selected quarter.'
+      });
+    }
+  };
+
   const handleDownload = async (reportType, format) => {
     if (reportType !== 'quarterly_performance' && !selectedQuarterId) {
       return setSuccess({ show: true, icon: '⚠️', title: 'Action Required', detail: 'Please select a reporting quarter first.' });
@@ -559,27 +935,86 @@ export default function Reports() {
         }
       }
 
+      // 8. Line Manager Comments & Criteria Breakdown
+      if (reportType === 'manager_comments') {
+        title = `Line Manager Comments & Criteria Breakdown — ${activeQuarterData?.name || ''}`;
+        columns = [
+          'S.No.',
+          'Employee ID',
+          'Employee Name',
+          'Job Title',
+          'Department / Company',
+          'Line Manager',
+          'Comment Date',
+          'Delivered Expected Results',
+          'Demonstrated Initiative',
+          'Demonstrated Safe Working',
+          'Job Competence',
+          'Dependability',
+          'Adaptability',
+          'Conclusion Comment'
+        ];
+
+        const quarterAppraisals = allAppraisals.filter(
+          (app) => (app.appraisalQuarter?._id || app.appraisalQuarter) === selectedQuarterId
+        );
+        const commentRecords = buildManagerCommentsRecords(allUsers, quarterAppraisals);
+        rows = commentRecords.map((rec) => [
+          rec.serialNo,
+          rec.employeeId,
+          rec.employeeName,
+          rec.jobTitle,
+          rec.departmentCompany,
+          rec.managerName,
+          rec.commentDate,
+          rec.criterionComments.deliveredResults,
+          rec.criterionComments.behaviors,
+          rec.criterionComments.safeWorking,
+          rec.criterionComments.jobCompetence,
+          rec.criterionComments.dependability,
+          rec.criterionComments.adaptability,
+          rec.conclusionComment
+        ]);
+      }
+
       if (rows.length === 0) {
         return setSuccess({ show: true, icon: '📉', title: 'No Data', detail: 'There is no data available for this report in the selected quarter.' });
       }
 
-      // --- EXPORT TO CSV ---
+      // --- EXPORT TO CSV / EXCEL SPREADSHEET ---
       if (format === 'CSV') {
-        let csvString = columns.join(',') + '\n';
-        rows.forEach(row => {
-          // Quote strings to prevent comma splitting issues
-          const cleanRow = row.map(cell => typeof cell === 'string' && cell.includes(',') ? `"${cell}"` : cell);
-          csvString += cleanRow.join(',') + '\n';
-        });
+        if (reportType === 'manager_comments') {
+          // Export styled Excel spreadsheet with professional coloring (Navy #0D2B55 header, alternating rows, borders)
+          const xmlContent = generateStyledExcelXml(title, columns, rows);
+          const blob = new Blob([xmlContent], { type: 'application/vnd.ms-excel;charset=utf-8;' });
+          const url = window.URL.createObjectURL(blob);
+          const link = document.createElement('a');
+          link.href = url;
+          link.setAttribute('download', `${title.replace(/[\s—]+/g, '_')}.xls`);
+          document.body.appendChild(link);
+          link.click();
+          document.body.removeChild(link);
+        } else {
+          let csvString = columns.join(',') + '\n';
+          rows.forEach(row => {
+            // Quote strings to prevent comma splitting issues
+            const cleanRow = row.map(cell => {
+              const strVal = cell === null || cell === undefined ? '' : String(cell);
+              const escaped = strVal.replace(/"/g, '""');
+              return (escaped.includes(',') || escaped.includes('"') || escaped.includes('\n')) ? `"${escaped}"` : escaped;
+            });
+            csvString += cleanRow.join(',') + '\n';
+          });
 
-        const blob = new Blob([csvString], { type: 'text/csv' });
-        const url = window.URL.createObjectURL(blob);
-        const link = document.createElement('a');
-        link.href = url;
-        link.setAttribute('download', `${title.replace(/\s+/g, '_')}.csv`);
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
+          const blob = new Blob([csvString], { type: 'text/csv' });
+          const url = window.URL.createObjectURL(blob);
+          const link = document.createElement('a');
+          link.href = url;
+          link.setAttribute('download', `${title.replace(/[\s—]+/g, '_')}.csv`);
+          document.body.appendChild(link);
+          link.click();
+          document.body.removeChild(link);
+        }
       }
 
       // --- EXPORT TO PDF ---
@@ -590,19 +1025,128 @@ export default function Reports() {
         doc.text(title, 14, 15);
         doc.setFontSize(9);
         doc.setTextColor(100, 100, 100);
-        doc.text(`Generated on: ${new Date().toLocaleString()}`, 14, 22);
+        doc.text(`Generated on: ${new Date().toLocaleString()} | Human Resources Copy`, 14, 22);
 
-        autoTable(doc, {
-          startY: 28,
-          head: [columns],
-          body: rows,
-          theme: 'striped',
-          headStyles: { fillColor: [13, 43, 85], textColor: 255, fontSize: 9, fontStyle: 'bold' },
-          bodyStyles: { fontSize: 8, textColor: 50 },
-          alternateRowStyles: { fillColor: [245, 248, 250] },
-        });
+        if (reportType === 'manager_comments') {
+          const quarterAppraisals = allAppraisals.filter(
+            (app) => (app.appraisalQuarter?._id || app.appraisalQuarter) === selectedQuarterId
+          );
+          const commentRecords = buildManagerCommentsRecords(allUsers, quarterAppraisals);
+          const pdfColumns = [
+            'S.No.',
+            'Employee ID',
+            'Employee Name',
+            'Job Title',
+            'Department / Company',
+            'Line Manager'
+          ];
 
-        doc.save(`${title.replace(/\s+/g, '_')}.pdf`);
+          const pdfBody = [];
+          commentRecords.forEach((rec) => {
+            // 1. Employee Primary Info Row
+            pdfBody.push([
+              { content: String(rec.serialNo), styles: { fontStyle: 'bold', halign: 'center', fillColor: [241, 245, 249] } },
+              { content: String(rec.employeeId), styles: { fontStyle: 'bold', fillColor: [241, 245, 249] } },
+              { content: String(rec.employeeName), styles: { fontStyle: 'bold', textColor: [13, 43, 85], fillColor: [241, 245, 249] } },
+              { content: String(rec.jobTitle), styles: { fillColor: [241, 245, 249] } },
+              { content: String(rec.departmentCompany), styles: { fillColor: [241, 245, 249] } },
+              { content: String(rec.managerName), styles: { fillColor: [241, 245, 249] } }
+            ]);
+
+            // 2. Sub-Header: Comment Date Banner
+            pdfBody.push([
+              {
+                content: `Comment Date: ${rec.commentDate}`,
+                colSpan: 6,
+                styles: {
+                  fontStyle: 'bold',
+                  fontSize: 7.5,
+                  fillColor: [234, 242, 250],
+                  textColor: [13, 43, 85],
+                  cellPadding: { top: 2, bottom: 2, left: 6, right: 6 }
+                }
+              }
+            ]);
+
+            // 3. Structured Criteria Rows (each criterion gets its own row with Label and Comment)
+            const criteriaList = [
+              { label: 'Delivered Expected Results', comment: rec.criterionComments.deliveredResults },
+              { label: 'Demonstrated Initiative', comment: rec.criterionComments.behaviors },
+              { label: 'Demonstrated Safe Working', comment: rec.criterionComments.safeWorking },
+              { label: 'Job Competence', comment: rec.criterionComments.jobCompetence },
+              { label: 'Dependability', comment: rec.criterionComments.dependability },
+              { label: 'Adaptability', comment: rec.criterionComments.adaptability },
+              { label: 'Conclusion Comment', comment: rec.conclusionComment }
+            ];
+
+            criteriaList.forEach((crit, critIdx) => {
+              const isAlt = critIdx % 2 === 1;
+              pdfBody.push([
+                {
+                  content: `• ${crit.label}`,
+                  colSpan: 2,
+                  styles: {
+                    fontStyle: 'bold',
+                    fontSize: 7.5,
+                    textColor: [13, 43, 85],
+                    fillColor: isAlt ? [248, 250, 252] : [255, 255, 255],
+                    cellPadding: { top: 2.2, bottom: 2.2, left: 6, right: 4 }
+                  }
+                },
+                {
+                  content: crit.comment && crit.comment.trim() ? crit.comment.trim() : '—',
+                  colSpan: 4,
+                  styles: {
+                    fontStyle: 'normal',
+                    fontSize: 7.5,
+                    textColor: [51, 65, 85],
+                    fillColor: isAlt ? [248, 250, 252] : [255, 255, 255],
+                    cellPadding: { top: 2.2, bottom: 2.2, left: 4, right: 6 }
+                  }
+                }
+              ]);
+            });
+          });
+
+          autoTable(doc, {
+            startY: 28,
+            head: [pdfColumns],
+            body: pdfBody,
+            theme: 'grid',
+            headStyles: {
+              fillColor: [13, 43, 85],
+              textColor: 255,
+              fontSize: 8.5,
+              fontStyle: 'bold'
+            },
+            columnStyles: {
+              0: { halign: 'center' }
+            },
+            bodyStyles: {
+              fontSize: 8,
+              textColor: 50
+            },
+            alternateRowStyles: false,
+            styles: {
+              cellPadding: 2.5,
+              overflow: 'linebreak',
+              lineColor: [226, 232, 240],
+              lineWidth: 0.1
+            }
+          });
+        } else {
+          autoTable(doc, {
+            startY: 28,
+            head: [columns],
+            body: rows,
+            theme: 'striped',
+            headStyles: { fillColor: [13, 43, 85], textColor: 255, fontSize: 9, fontStyle: 'bold' },
+            bodyStyles: { fontSize: 8, textColor: 50 },
+            alternateRowStyles: { fillColor: [245, 248, 250] },
+          });
+        }
+
+        doc.save(`${title.replace(/[\s—]+/g, '_')}.pdf`);
       }
 
     } catch (err) {
@@ -622,6 +1166,11 @@ export default function Reports() {
   }
 
   const isLocked = activeQuarterData?.isLocked || false;
+
+  const activeCommentRecord =
+    commentsViewer.records.find(
+      (r) => `${r.serialNo}_${r.employeeId}` === commentsViewer.selectedEmployeeKey
+    ) || commentsViewer.records[0] || null;
 
   return (
     <div className="space-y-6 max-w-[1400px] mx-auto pb-20 font-sans animate-in fade-in duration-500">
@@ -829,7 +1378,195 @@ export default function Reports() {
           </div>
         </div>
 
+        {/* Card 8: Line Manager Comments & Criteria Breakdown */}
+        <div className="bg-white border border-slate-200 rounded-[16px] flex flex-col hover:border-slate-300 hover:shadow-md transition-all duration-200 overflow-hidden">
+          <div className="p-6 flex-grow flex flex-col">
+            <div className="text-4xl mb-4">💬</div>
+            <div className="text-[16px] font-bold text-slate-900 mb-2">Line Manager Comments &amp; Criteria Breakdown</div>
+            <div className="text-xs text-slate-500 leading-relaxed mb-4">
+              Inspect all 6 performance criteria comments, comment dates, and final conclusion comments by employee.
+            </div>
+            <button
+              type="button"
+              onClick={handleOpenCommentsViewer}
+              className="mb-4 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-800 text-[11px] font-bold border border-blue-200 transition-colors"
+            >
+              <Eye className="w-3.5 h-3.5" /> View All 6 Comments per Employee
+            </button>
+            <div className="mt-auto">
+              <span className="inline-flex items-center px-2.5 py-1 rounded-[6px] text-[10px] font-bold tracking-wide bg-green-50 text-green-700">✓ Available any time</span>
+            </div>
+          </div>
+          <div className="flex bg-slate-50/50 border-t border-slate-100 p-4 gap-3">
+            <button
+              onClick={() => handleDownload('manager_comments', 'PDF')}
+              disabled={exportingState.key !== null}
+              className="flex-1 py-2.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-bold flex items-center justify-center gap-2 shadow-sm disabled:opacity-50 transition-colors"
+            >
+              {exportingState.key === 'manager_comments' && exportingState.format === 'PDF' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'PDF'} Download
+            </button>
+            <button
+              onClick={() => handleDownload('manager_comments', 'CSV')}
+              disabled={exportingState.key !== null}
+              className="flex-1 py-2.5 rounded-lg bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 text-[11px] font-bold flex items-center justify-center gap-2 shadow-sm disabled:opacity-50 transition-colors"
+            >
+              {exportingState.key === 'manager_comments' && exportingState.format === 'CSV' ? <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-500" /> : 'CSV'} Download
+            </button>
+          </div>
+        </div>
+
       </div>
+
+      {/* Line Manager Comments Interactive Viewer Modal */}
+      {commentsViewer.open && (
+        <div className="fixed inset-0 z-[100] bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-4xl w-full max-h-[90vh] flex flex-col overflow-hidden animate-in zoom-in-95 duration-200">
+            <div className="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+              <div>
+                <h2 className="text-lg font-bold text-slate-900">
+                  Line Manager Comments &amp; Criteria Breakdown — {commentsViewer.quarterLabel}
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Inspect comment date, all 6 criteria comments, and final conclusion comment by employee.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCommentsViewer((prev) => ({ ...prev, open: false }))}
+                className="p-2 rounded-lg text-slate-500 hover:bg-slate-200/70 hover:text-slate-800 transition-colors"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-6 overflow-y-auto space-y-5 flex-grow">
+              {commentsViewer.loading ? (
+                <div className="py-16 flex items-center justify-center text-slate-500 font-semibold">
+                  <Loader2 className="w-5 h-5 animate-spin mr-2 text-[#0D2B55]" /> Loading employee comments...
+                </div>
+              ) : commentsViewer.records.length === 0 ? (
+                <div className="py-16 text-center text-slate-500 text-sm font-medium">
+                  No employee records found for this quarter.
+                </div>
+              ) : (
+                <>
+                  {/* Employee Selector Bar */}
+                  <div>
+                    <label className="text-[11px] font-bold text-slate-500 uppercase tracking-wider block mb-1.5">
+                      Select Employee ({commentsViewer.records.length} Total)
+                    </label>
+                    <select
+                      value={commentsViewer.selectedEmployeeKey}
+                      onChange={(e) =>
+                        setCommentsViewer((prev) => ({
+                          ...prev,
+                          selectedEmployeeKey: e.target.value
+                        }))
+                      }
+                      className="w-full p-2.5 border border-slate-200 rounded-xl text-xs font-bold text-slate-800 bg-slate-50 focus:bg-white focus:border-blue-400 outline-none"
+                    >
+                      {commentsViewer.records.map((r) => (
+                        <option
+                          key={`${r.serialNo}_${r.employeeId}`}
+                          value={`${r.serialNo}_${r.employeeId}`}
+                        >
+                          {r.serialNo}. [{r.employeeId}] {r.employeeName} — {r.jobTitle} ({r.departmentCompany}) {r.hasAppraisal ? '✓' : '(No appraisal)'}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {activeCommentRecord && (
+                    <div className="space-y-4 animate-in fade-in duration-150">
+                      <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-4 gap-3 text-xs">
+                        <div>
+                          <span className="text-slate-400 font-semibold block">Employee</span>
+                          <span className="font-bold text-slate-900">
+                            [{activeCommentRecord.employeeId}] {activeCommentRecord.employeeName}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-slate-400 font-semibold block">Role &amp; Company</span>
+                          <span className="font-bold text-slate-900">
+                            {activeCommentRecord.jobTitle} ({activeCommentRecord.departmentCompany})
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-slate-400 font-semibold block">Line Manager</span>
+                          <span className="font-bold text-slate-900">{activeCommentRecord.managerName}</span>
+                        </div>
+                        <div>
+                          <span className="text-slate-400 font-semibold block">Comment Date</span>
+                          <span className="font-bold text-slate-900">{activeCommentRecord.commentDate}</span>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        {CRITERIA_ITEMS.map((item, idx) => (
+                          <div
+                            key={item.key}
+                            className="border border-slate-200 rounded-xl p-4 bg-white space-y-1.5"
+                          >
+                            <div className="flex items-center justify-between">
+                              <span className="text-xs font-bold text-slate-900">
+                                {idx + 1}. {item.label}
+                              </span>
+                              <span className="text-[10px] font-semibold text-slate-400">
+                                {activeCommentRecord.commentDate}
+                              </span>
+                            </div>
+                            <p className="text-xs text-slate-700 leading-relaxed whitespace-pre-line">
+                              {activeCommentRecord.criterionComments[item.key]}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+
+                      <div className="border border-amber-200 bg-amber-50/60 rounded-xl p-4 space-y-1.5">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-bold text-amber-950">
+                            Conclusion Comment
+                          </span>
+                          <span className="text-[10px] font-semibold text-amber-800">
+                            Date: {activeCommentRecord.commentDate}
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-800 leading-relaxed whitespace-pre-line">
+                          {activeCommentRecord.conclusionComment}
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+
+            <div className="px-6 py-4 border-t border-slate-200 bg-slate-50 flex justify-end gap-3">
+              <button
+                type="button"
+                onClick={() => handleDownload('manager_comments', 'CSV')}
+                className="px-4 py-2 rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-100 text-xs font-bold transition-colors"
+              >
+                Download CSV
+              </button>
+              <button
+                type="button"
+                onClick={() => handleDownload('manager_comments', 'PDF')}
+                className="px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition-colors"
+              >
+                Download PDF
+              </button>
+              <button
+                type="button"
+                onClick={() => setCommentsViewer((prev) => ({ ...prev, open: false }))}
+                className="px-4 py-2 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-bold transition-colors"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Dynamic Modal */}
       {success.show && (

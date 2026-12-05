@@ -245,6 +245,7 @@ export default function Sidebar({ role, isOpen, setIsOpen, user }) {
         items: [
           { name: 'System Setup', href: '/dashboard/ict/disciplinary/setup', icon: Settings },
           { name: 'Table of Charges', href: '/dashboard/ict/disciplinary/charges', icon: Scale },
+          { name: 'All Cases', href: '/dashboard/ict/disciplinary/cases', icon: Folder },
           { name: 'Settings', href: '/dashboard/ict/disciplinary/settings', icon: Wrench },
           { name: 'Audit Log', href: '/dashboard/ict/disciplinary/audit', icon: FileText },
           { name: 'How it works', href: '/dashboard/ict/disciplinary/help', icon: Info }

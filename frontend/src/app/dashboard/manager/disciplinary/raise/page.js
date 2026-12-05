@@ -1,11 +1,14 @@
 "use client";
 
 import React, { useState, useEffect, useRef, Suspense } from 'react';
-import { 
-  Paperclip, Plus, ChevronDown, Loader2, X, AlertTriangle 
+import {
+  Paperclip, Plus, ChevronDown, Loader2, X, AlertTriangle
 } from 'lucide-react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import api from '../../../../../lib/api';
+
+const MAX_CASES_PER_EMPLOYEE = 3;
+const SIX_MONTHS_MS = 180 * 24 * 60 * 60 * 1000;
 
 const ACTIONS = {
   A: "A — Admonishment (verbal warning)",
@@ -17,47 +20,89 @@ const ACTIONS = {
 };
 
 const OFFENCES_DATA = [
-  { text: "1. Unexcused tardiness (late without good reason)", actions: [ACTIONS.A], type: "Attendance" },
-  { text: "2. Unexcused or unauthorised absence (AWOL)", actions: [ACTIONS.R, ACTIONS.S3], type: "Attendance" },
-  { text: "3. Abandonment of position", actions: [ACTIONS.D], type: "Attendance" },
-  { text: "4. Leaving assigned job during working hours without permission", actions: [ACTIONS.A, ACTIONS.R], type: "Attendance" },
-  { text: "5. Loafing, idleness, wasting time", actions: [ACTIONS.A], type: "Performance" },
-  { text: "6. Careless or negligent workmanship causing waste or delay", actions: [ACTIONS.A, ACTIONS.R], type: "Performance" },
-  { text: "7. Traffic violation, reckless driving, improper vehicle operation", actions: [ACTIONS.A, ACTIONS.R, ACTIONS.S3, ACTIONS.S10], type: "Safety" },
-  { text: "8. Ignoring safety precautions or not using safety clothing/equipment", actions: [ACTIONS.S10], type: "Safety" },
-  { text: "9. Smoking in \"No Smoking\" areas; matches/lighters in explosive areas", actions: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], type: "Safety" },
-  { text: "10. Carrying explosives, firearms or lethal weapons without authorisation", actions: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], type: "Safety" },
-  { text: "11. Endangering the safety of, or injuring, other personnel", actions: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], type: "Safety" },
-  { text: "12. Failure to report a personal injury or accident at work", actions: [ACTIONS.A, ACTIONS.R], type: "Safety" },
-  { text: "13. Deliberate failure/delay in carrying out instructions (e.g. monthly reports)", actions: [ACTIONS.R, ACTIONS.S3], type: "Performance" },
-  { text: "14. Sleeping on duty (public safety NOT endangered)", actions: [ACTIONS.A, ACTIONS.R, ACTIONS.S3, ACTIONS.S10], type: "Performance" },
-  { text: "15. Physical/verbal abuse, disrespect, gossip, insulting language, defamation", actions: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], type: "Conduct" },
-  { text: "16. Excessive/improper personal use of Company equipment (phone, PC, email, internet)", actions: [ACTIONS.A, ACTIONS.R], type: "Performance" },
-  { text: "17. Outside employment or financial interest without CEO approval", actions: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], type: "Conflict of Interest" },
-  { text: "18. Outside activities/relationships creating a conflict of interest", actions: [ACTIONS.A, ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], type: "Conflict of Interest" },
-  { text: "19. Unauthorised access/disclosure/misuse of confidential info or PII", actions: [ACTIONS.A, ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], type: "Conflict of Interest" },
-  { text: "20. Inappropriate fraternisation (abuse of chain-of-command relationships)", actions: [ACTIONS.D], type: "Conduct" },
-  { text: "21. Insubordination — refusing a proper order or abusive language to supervisors", actions: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], type: "Conduct" },
-  { text: "22. Reporting for / being on duty under the influence of intoxicants", actions: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], type: "Conduct" },
-  { text: "23. Giving or selling intoxicants to others on Company premises", actions: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], type: "Conduct" },
-  { text: "24. Gambling or unlawful betting on Company premises", actions: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20], type: "Conduct" },
-  { text: "25. Promotion of gambling on Company premises", actions: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], type: "Conduct" },
-  { text: "26. Indebtedness — not paying just financial obligations to the Company in good faith", actions: [ACTIONS.A], type: "Conduct" },
-  { text: "27. Actual or attempted theft of Company or personal property", actions: [ACTIONS.D], type: "Integrity" },
-  { text: "28. Falsifying attendance records (for self or another)", actions: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], type: "Integrity" },
-  { text: "29. Falsification/concealment of material facts; forging records; false info", actions: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], type: "Integrity" },
-  { text: "30. Loss, damage or unauthorised use of Company property", actions: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], type: "Conduct" },
-  { text: "31. Wilful unofficial use of Company vehicle", actions: [ACTIONS.S20, ACTIONS.D], type: "Conduct" },
-  { text: "32. Borrowing from a subordinate; borrowing/lending over $20 on premises", actions: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], type: "Conduct" },
-  { text: "33. Soliciting contributions / promoting unendorsed campaigns on premises", actions: [ACTIONS.A, ACTIONS.R, ACTIONS.S3], type: "Conduct" },
-  { text: "34. Selling tickets, goods, commodities or services on Company premises", actions: [ACTIONS.A, ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], type: "Conduct" },
-  { text: "35. Accepting/soliciting gifts or gratuities from those doing business with Company", actions: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], type: "Integrity" },
-  { text: "36. Engaging in black-market activity (e.g. selling Company fuel privately)", actions: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], type: "Integrity" },
-  { text: "37. Accepting bribes or improper payments for favourable treatment", actions: [ACTIONS.D], type: "Integrity" },
-  { text: "38. Misconduct off duty (where it creates risk to safety, operations or trust)", actions: [ACTIONS.A, ACTIONS.R], type: "Conduct" },
-  { text: "39. Refusal to testify or furnish information in Company investigations", actions: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], type: "Integrity" },
-  { text: "40. Failure of security directives; failure to safeguard sensitive information", actions: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], type: "Integrity" }
+  { text: "1. Unexcused tardiness (late without good reason)", actionsByOccurrence: { 1: [ACTIONS.A], 2: [ACTIONS.R, ACTIONS.S3], 3: [ACTIONS.S10, ACTIONS.D] }, type: "Attendance" },
+  { text: "2. Unexcused or unauthorised absence (AWOL)", actionsByOccurrence: { 1: [ACTIONS.R, ACTIONS.S3], 2: [ACTIONS.S10, ACTIONS.S20], 3: [ACTIONS.D] }, type: "Attendance" },
+  { text: "3. Abandonment of position", actionsByOccurrence: { 1: [ACTIONS.D], 2: [ACTIONS.D], 3: [ACTIONS.D] }, type: "Attendance" },
+  { text: "4. Leaving assigned job during working hours without permission", actionsByOccurrence: { 1: [ACTIONS.A, ACTIONS.R], 2: [ACTIONS.S3, ACTIONS.S10], 3: [ACTIONS.S20, ACTIONS.D] }, type: "Attendance" },
+  { text: "5. Loafing, idleness, wasting time", actionsByOccurrence: { 1: [ACTIONS.A], 2: [ACTIONS.R, ACTIONS.S3], 3: [ACTIONS.S20, ACTIONS.D] }, type: "Performance" },
+  { text: "6. Careless or negligent workmanship causing waste or delay", actionsByOccurrence: { 1: [ACTIONS.A, ACTIONS.R], 2: [ACTIONS.R, ACTIONS.D], 3: [ACTIONS.D] }, type: "Performance" },
+  { text: "7. Traffic violation, reckless driving, improper vehicle operation", actionsByOccurrence: { 1: [ACTIONS.A, ACTIONS.R, ACTIONS.S3, ACTIONS.S10], 2: [ACTIONS.S10, ACTIONS.S20], 3: [ACTIONS.D] }, type: "Safety" },
+  { text: "8. Ignoring safety precautions or not using safety clothing/equipment", actionsByOccurrence: { 1: [ACTIONS.S10], 2: [ACTIONS.S10, ACTIONS.S20], 3: [ACTIONS.D] }, type: "Safety" },
+  { text: "9. Smoking in \"No Smoking\" areas; matches/lighters in explosive areas", actionsByOccurrence: { 1: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], 2: [ACTIONS.D], 3: [ACTIONS.D] }, type: "Safety" },
+  { text: "10. Carrying explosives, firearms or lethal weapons without authorisation", actionsByOccurrence: { 1: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], 2: [ACTIONS.D], 3: [ACTIONS.D] }, type: "Safety" },
+  { text: "11. Endangering the safety of, or injuring, other personnel", actionsByOccurrence: { 1: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], 2: [ACTIONS.S20, ACTIONS.D], 3: [ACTIONS.D] }, type: "Safety" },
+  { text: "12. Failure to report a personal injury or accident at work", actionsByOccurrence: { 1: [ACTIONS.A, ACTIONS.R], 2: [ACTIONS.A, ACTIONS.R], 3: [ACTIONS.R, ACTIONS.S3] }, type: "Safety" },
+  { text: "13. Deliberate failure/delay in carrying out instructions (e.g. monthly reports)", actionsByOccurrence: { 1: [ACTIONS.R, ACTIONS.S3], 2: [ACTIONS.S10, ACTIONS.D], 3: [ACTIONS.D] }, type: "Performance" },
+  { text: "14. Sleeping on duty (public safety NOT endangered)", actionsByOccurrence: { 1: [ACTIONS.A, ACTIONS.R, ACTIONS.S3, ACTIONS.S10], 2: [ACTIONS.R, ACTIONS.S10], 3: [ACTIONS.D] }, type: "Performance" },
+  { text: "15. Physical/verbal abuse, disrespect, gossip, insulting language, defamation", actionsByOccurrence: { 1: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], 2: [ACTIONS.S20, ACTIONS.D], 3: [ACTIONS.D] }, type: "Conduct" },
+  { text: "16. Excessive/improper personal use of Company equipment (phone, PC, email, internet)", actionsByOccurrence: { 1: [ACTIONS.A, ACTIONS.R], 2: [ACTIONS.R, ACTIONS.S3], 3: [ACTIONS.S3, ACTIONS.S10] }, type: "Performance" },
+  { text: "17. Outside employment or financial interest without CEO approval", actionsByOccurrence: { 1: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], 2: [ACTIONS.S10, ACTIONS.D], 3: [ACTIONS.D] }, type: "Conflict of Interest" },
+  { text: "18. Outside activities/relationships creating a conflict of interest", actionsByOccurrence: { 1: [ACTIONS.A, ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], 2: [ACTIONS.S3, ACTIONS.D], 3: [ACTIONS.D] }, type: "Conflict of Interest" },
+  { text: "19. Unauthorised access/disclosure/misuse of confidential info or PII", actionsByOccurrence: { 1: [ACTIONS.A, ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], 2: [ACTIONS.S3, ACTIONS.D], 3: [ACTIONS.D] }, type: "Conflict of Interest" },
+  { text: "20. Inappropriate fraternisation (abuse of chain-of-command relationships)", actionsByOccurrence: { 1: [ACTIONS.D], 2: [ACTIONS.D], 3: [ACTIONS.D] }, type: "Conduct" },
+  { text: "21. Insubordination — refusing a proper order or abusive language to supervisors", actionsByOccurrence: { 1: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], 2: [ACTIONS.S20, ACTIONS.D], 3: [ACTIONS.D] }, type: "Conduct" },
+  { text: "22. Reporting for / being on duty under the influence of intoxicants", actionsByOccurrence: { 1: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], 2: [ACTIONS.S10, ACTIONS.D], 3: [ACTIONS.S20, ACTIONS.D] }, type: "Conduct" },
+  { text: "23. Giving or selling intoxicants to others on Company premises", actionsByOccurrence: { 1: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], 2: [ACTIONS.S20, ACTIONS.D], 3: [ACTIONS.D] }, type: "Conduct" },
+  { text: "24. Gambling or unlawful betting on Company premises", actionsByOccurrence: { 1: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20], 2: [ACTIONS.S20, ACTIONS.D], 3: [ACTIONS.D] }, type: "Conduct" },
+  { text: "25. Promotion of gambling on Company premises", actionsByOccurrence: { 1: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], 2: [ACTIONS.S20, ACTIONS.D], 3: [ACTIONS.D] }, type: "Conduct" },
+  { text: "26. Indebtedness — not paying just financial obligations to the Company in good faith", actionsByOccurrence: { 1: [ACTIONS.A], 2: [ACTIONS.A, ACTIONS.R], 3: [ACTIONS.R, ACTIONS.D] }, type: "Conduct" },
+  { text: "27. Actual or attempted theft of Company or personal property", actionsByOccurrence: { 1: [ACTIONS.D], 2: [ACTIONS.D], 3: [ACTIONS.D] }, type: "Integrity" },
+  { text: "28. Falsifying attendance records (for self or another)", actionsByOccurrence: { 1: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], 2: [ACTIONS.S20, ACTIONS.D], 3: [ACTIONS.D] }, type: "Integrity" },
+  { text: "29. Falsification/concealment of material facts; forging records; false info", actionsByOccurrence: { 1: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], 2: [ACTIONS.S20, ACTIONS.D], 3: [ACTIONS.D] }, type: "Integrity" },
+  { text: "30. Loss, damage or unauthorised use of Company property", actionsByOccurrence: { 1: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], 2: [ACTIONS.S20, ACTIONS.D], 3: [ACTIONS.D] }, type: "Conduct" },
+  { text: "31. Wilful unofficial use of Company vehicle", actionsByOccurrence: { 1: [ACTIONS.S20, ACTIONS.D], 2: [ACTIONS.D], 3: [ACTIONS.D] }, type: "Conduct" },
+  { text: "32. Borrowing from a subordinate; borrowing/lending over $20 on premises", actionsByOccurrence: { 1: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], 2: [ACTIONS.D], 3: [ACTIONS.D] }, type: "Conduct" },
+  { text: "33. Soliciting contributions / promoting unendorsed campaigns on premises", actionsByOccurrence: { 1: [ACTIONS.A, ACTIONS.R, ACTIONS.S3], 2: [ACTIONS.S10, ACTIONS.D], 3: [ACTIONS.D] }, type: "Conduct" },
+  { text: "34. Selling tickets, goods, commodities or services on Company premises", actionsByOccurrence: { 1: [ACTIONS.A, ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], 2: [ACTIONS.S10, ACTIONS.D], 3: [ACTIONS.D] }, type: "Conduct" },
+  { text: "35. Accepting/soliciting gifts or gratuities from those doing business with Company", actionsByOccurrence: { 1: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], 2: [ACTIONS.D], 3: [ACTIONS.D] }, type: "Integrity" },
+  { text: "36. Engaging in black-market activity (e.g. selling Company fuel privately)", actionsByOccurrence: { 1: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], 2: [ACTIONS.D], 3: [ACTIONS.D] }, type: "Integrity" },
+  { text: "37. Accepting bribes or improper payments for favourable treatment", actionsByOccurrence: { 1: [ACTIONS.D], 2: [ACTIONS.D], 3: [ACTIONS.D] }, type: "Integrity" },
+  { text: "38. Misconduct off duty (where it creates risk to safety, operations or trust)", actionsByOccurrence: { 1: [ACTIONS.A, ACTIONS.R], 2: [ACTIONS.S3, ACTIONS.D], 3: [ACTIONS.D] }, type: "Conduct" },
+  { text: "39. Refusal to testify or furnish information in Company investigations", actionsByOccurrence: { 1: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], 2: [ACTIONS.D], 3: [ACTIONS.D] }, type: "Integrity" },
+  { text: "40. Failure of security directives; failure to safeguard sensitive information", actionsByOccurrence: { 1: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], 2: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], 3: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D] }, type: "Integrity" }
 ];
+
+const isWithinSixMonths = (caseRecord, referenceDateStr) => {
+  const rawDate = caseRecord?.dateRaised || caseRecord?.createdAt;
+  if (!rawDate) return false;
+  const recordTime = new Date(rawDate).getTime();
+  if (Number.isNaN(recordTime)) return false;
+
+  const refDate = referenceDateStr ? new Date(referenceDateStr) : new Date();
+  const sixMonthsAgo = new Date(refDate.getTime());
+  sixMonthsAgo.setMonth(sixMonthsAgo.getMonth() - 6);
+  const msCutoff = new Date(refDate.getTime() - SIX_MONTHS_MS);
+  const cutoff = sixMonthsAgo < msCutoff ? sixMonthsAgo : msCutoff;
+
+  return recordTime >= cutoff.getTime();
+};
+
+const normalizeOffenceText = (str = '') =>
+  String(str || '').replace(/^\d+\.\s*/, '').trim().toLowerCase();
+
+const getOccurrenceNumber = (offenceText, qualifyingCasesList, refDateStr) => {
+  if (!offenceText) return 1;
+  const targetNorm = normalizeOffenceText(offenceText);
+  const priorCount = (qualifyingCasesList || []).filter(c =>
+    isWithinSixMonths(c, refDateStr) &&
+    Array.isArray(c.offences) &&
+    c.offences.some(o => normalizeOffenceText(o?.offence) === targetNorm)
+  ).length;
+  return Math.min(priorCount + 1, 3);
+};
+
+const getOccurrenceLabel = (num) => {
+  if (num <= 1) return '1st occurrence';
+  if (num === 2) return '2nd occurrence';
+  return '3rd occurrence';
+};
+
+const getActionsForOffenceAndOccurrence = (offenceText, occurrenceNum) => {
+  const matchedOffence = OFFENCES_DATA.find(o => o.text === offenceText);
+  if (!matchedOffence || !matchedOffence.actionsByOccurrence) return [];
+  const tier = Math.min(Math.max(Number(occurrenceNum) || 1, 1), 3);
+  return matchedOffence.actionsByOccurrence[tier] || [];
+};
 
 function RaiseCaseForm() {
   const searchParams = useSearchParams();
@@ -70,10 +115,11 @@ function RaiseCaseForm() {
   const [isEmployeeDropdownOpen, setIsEmployeeDropdownOpen] = useState(false);
   const [isLoadingEmployees, setIsLoadingEmployees] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  
+
   // Form State
   const [selectedEmployee, setSelectedEmployee] = useState(null);
   const [employeeCases, setEmployeeCases] = useState({ open: [], closed: [] });
+  const [qualifyingCases, setQualifyingCases] = useState([]);
   const [offences, setOffences] = useState([{ id: 1, offence: '', action: '', occurrence: '1st occurrence' }]);
   const [dateRaised, setDateRaised] = useState('2026-06-21');
   const [statement, setStatement] = useState('');
@@ -86,27 +132,53 @@ function RaiseCaseForm() {
 
   const dropdownRef = useRef(null);
 
+  const isFourthCaseBlocked =
+    Boolean(selectedEmployee) &&
+    !editId &&
+    qualifyingCases.length >= MAX_CASES_PER_EMPLOYEE;
+
+  const recalculateOffencesForCases = (currentOffences, activeQualifyingCases, refDateStr) => {
+    return currentOffences.map(off => {
+      if (!off.offence) {
+        return { ...off, occurrence: '1st occurrence', action: '' };
+      }
+      const occNum = getOccurrenceNumber(off.offence, activeQualifyingCases, refDateStr);
+      const allowedActions = getActionsForOffenceAndOccurrence(off.offence, occNum);
+      const nextAction = allowedActions.includes(off.action)
+        ? off.action
+        : (allowedActions.length === 1 ? allowedActions[0] : '');
+
+      return {
+        ...off,
+        occurrence: getOccurrenceLabel(occNum),
+        action: nextAction
+      };
+    });
+  };
+
   const fetchTeamMembers = async () => {
     try {
       const res = await api.get('/users/my-team').catch(() => ({ data: { data: [] } }));
       const myTeam = res.data?.data || [];
-      
+
       const teamWithCases = await Promise.all(myTeam.map(async (emp) => {
         const caseRes = await api.get(`/disciplinary/employee/${emp._id}`).catch(() => ({ data: { data: [] } }));
         const allCases = caseRes.data?.data || [];
-        
-        const openCases = allCases.filter(c => c.status !== 'CLOSED' && c.status !== 'RESOLVED' && c.status !== 'WITHDRAWN');
-        
+        const sixMonthCases = allCases.filter(c => isWithinSixMonths(c, dateRaised));
+
+        const openCases = sixMonthCases.filter(c => c.status !== 'CLOSED' && c.status !== 'RESOLVED' && c.status !== 'WITHDRAWN');
+
         return {
           _id: emp._id,
           name: `${emp.personalDetails?.firstName || ''} ${emp.personalDetails?.lastName || ''}`.trim(),
           jobTitle: emp.employmentDetails?.jobTitle || 'Employee',
           department: emp.employmentDetails?.department || 'Operations',
           openCasesCount: openCases.length,
+          qualifyingCasesCount: sixMonthCases.length,
           allCases: allCases
         };
       }));
-      
+
       setEmployees(teamWithCases);
     } catch (error) {
       console.error("Failed to load team members", error);
@@ -151,15 +223,22 @@ function RaiseCaseForm() {
       api.get(`/disciplinary/employee/${selectedEmployee._id}`)
         .then(res => {
           const cases = res.data?.data || [];
-          const open = cases.filter(c => c.status !== 'CLOSED' && c.status !== 'RESOLVED' && c.status !== 'WITHDRAWN');
-          const closed = cases.filter(c => c.status === 'CLOSED' || c.status === 'RESOLVED');
+          const withinSixMonths = cases.filter(c => isWithinSixMonths(c, dateRaised));
+          const open = withinSixMonths.filter(c => c.status !== 'CLOSED' && c.status !== 'RESOLVED' && c.status !== 'WITHDRAWN');
+          const closed = withinSixMonths.filter(c => c.status === 'CLOSED' || c.status === 'RESOLVED');
           setEmployeeCases({ open, closed });
+          setQualifyingCases(withinSixMonths);
+          setOffences(prev => recalculateOffencesForCases(prev, withinSixMonths, dateRaised));
         })
-        .catch(() => setEmployeeCases({ open: [], closed: [] }));
+        .catch(() => {
+          setEmployeeCases({ open: [], closed: [] });
+          setQualifyingCases([]);
+        });
     } else {
       setEmployeeCases({ open: [], closed: [] });
+      setQualifyingCases([]);
     }
-  }, [selectedEmployee]);
+  }, [selectedEmployee, dateRaised]);
 
   const handleAddOffence = () => {
     setOffences([...offences, { id: offences.length + 1, offence: '', action: '', occurrence: '1st occurrence' }]);
@@ -169,25 +248,19 @@ function RaiseCaseForm() {
     setOffences(offences.map(off => {
       if (off.id === id || off._id === id) {
         const updatedOff = { ...off, [field]: value };
-        
+
         if (field === 'offence') {
           if (value) {
-             const allPast = [...employeeCases.open, ...employeeCases.closed];
-             const previousCount = allPast.filter(c => c.offences?.some(o => o.offence === value)).length;
-             const suffixes = ["1st", "2nd", "3rd", "4th", "5th"];
-             updatedOff.occurrence = `${suffixes[Math.min(previousCount, 4)]} occurrence`;
-          } else {
-             updatedOff.occurrence = '1st occurrence';
-          }
-
-          const matchedOffence = OFFENCES_DATA.find(o => o.text === value);
-          if (matchedOffence) {
-            if (matchedOffence.actions.length === 1) {
-              updatedOff.action = matchedOffence.actions[0];
-            } else if (!matchedOffence.actions.includes(updatedOff.action)) {
+            const occNum = getOccurrenceNumber(value, qualifyingCases, dateRaised);
+            updatedOff.occurrence = getOccurrenceLabel(occNum);
+            const allowedActions = getActionsForOffenceAndOccurrence(value, occNum);
+            if (allowedActions.length === 1) {
+              updatedOff.action = allowedActions[0];
+            } else if (!allowedActions.includes(updatedOff.action)) {
               updatedOff.action = '';
             }
           } else {
+            updatedOff.occurrence = '1st occurrence';
             updatedOff.action = '';
           }
         }
@@ -215,6 +288,10 @@ function RaiseCaseForm() {
       alert("Please select an employee first.");
       return;
     }
+    if (!isDraft && isFourthCaseBlocked) {
+      alert("A 4th disciplinary case cannot be created for this employee within the 6-month window.");
+      return;
+    }
     if (!statement.trim()) {
       alert("Please provide a statement of facts.");
       return;
@@ -222,18 +299,18 @@ function RaiseCaseForm() {
 
     try {
       setIsSubmitting(true);
-      
+
       const formData = new FormData();
       formData.append('employeeId', selectedEmployee._id);
-      
+
       const cleanOffences = offences.map(o => ({ offence: o.offence, action: o.action, occurrence: o.occurrence }));
       formData.append('offences', JSON.stringify(cleanOffences));
-      
+
       formData.append('dateRaised', dateRaised);
       formData.append('statement', statement);
-      formData.append('isSerious', isSerious); 
+      formData.append('isSerious', isSerious);
       formData.append('status', isDraft ? 'DRAFT' : 'SUBMITTED_TO_HR');
-      
+
       formData.append('retainedFiles', JSON.stringify(existingFiles));
 
       files.forEach((file) => {
@@ -247,7 +324,7 @@ function RaiseCaseForm() {
       } else {
         await api.post('/disciplinary', formData);
         alert(isDraft ? "Draft successfully saved to Database!" : "Case officially submitted to HR Database!");
-        
+
         setSelectedEmployee(null);
         setOffences([{ id: 1, offence: '', action: '', occurrence: '1st occurrence' }]);
         setStatement('');
@@ -260,7 +337,7 @@ function RaiseCaseForm() {
 
     } catch (error) {
       console.error("Database Save Error:", error);
-      alert("Failed to save to Database.");
+      alert(error.response?.data?.message || "Failed to save to Database.");
     } finally {
       setIsSubmitting(false);
     }
@@ -285,7 +362,7 @@ function RaiseCaseForm() {
     if (!fileName) return '#';
     if (fileName.startsWith('http')) return fileName;
     const backendUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
-    const cleanBaseUrl = backendUrl.replace(/\/$/, ''); 
+    const cleanBaseUrl = backendUrl.replace(/\/$/, '');
     return `${cleanBaseUrl}/uploads/${fileName}`;
   };
 
@@ -310,7 +387,7 @@ function RaiseCaseForm() {
             {editId ? 'Edit Disciplinary Case' : 'Raise a Disciplinary Case'}
           </h1>
           {/* Circular (i) icon with Popover Tooltip */}
-          <div 
+          <div
             className="relative inline-flex items-center"
             onMouseEnter={() => setShowTitleTooltip(true)}
             onMouseLeave={() => setShowTitleTooltip(false)}
@@ -351,9 +428,9 @@ function RaiseCaseForm() {
                 Line Manager
               </span>
             </div>
-            <button 
+            <button
               type="button"
-              onClick={() => setShowInfoBox(false)} 
+              onClick={() => setShowInfoBox(false)}
               className="text-[12px] text-[#7C746C] hover:text-[#0D2B55] font-semibold transition-colors cursor-pointer"
             >
               Hide
@@ -372,14 +449,14 @@ function RaiseCaseForm() {
 
       {/* Main Form Card Container */}
       <div className="bg-white border border-[#E2DDD4] rounded-xl shadow-xs p-6 mb-8">
-        
+
         {/* Employee Dropdown */}
         <div className="mb-6 relative" ref={dropdownRef}>
           <label className="text-[13px] font-bold text-slate-800 mb-2 flex items-center gap-1.5">
-            Employee 
+            Employee
             <span className="w-3.5 h-3.5 rounded-full bg-[#0D2B55] text-[#E7C96A] text-[9px] font-bold italic flex items-center justify-center">i</span>
           </label>
-          <div 
+          <div
             className={`w-full border rounded-lg p-2.5 flex items-center justify-between shadow-2xs transition-colors ${editId ? 'bg-slate-100 cursor-not-allowed border-[#E2DDD4]' : 'bg-white cursor-pointer hover:border-slate-400 border-[#D5CEBF]'}`}
             onClick={() => !editId && !isLoadingEmployees && setIsEmployeeDropdownOpen(!isEmployeeDropdownOpen)}
           >
@@ -392,8 +469,8 @@ function RaiseCaseForm() {
           {/* Custom Dropdown Options */}
           {isEmployeeDropdownOpen && !isLoadingEmployees && !editId && (
             <div className="absolute z-20 w-full mt-1 bg-white border border-[#D5CEBF] rounded-lg shadow-lg max-h-64 overflow-y-auto">
-              <div 
-                className="p-3 hover:bg-slate-50 cursor-pointer text-slate-500 border-b border-[#F0EDE6] text-xs" 
+              <div
+                className="p-3 hover:bg-slate-50 cursor-pointer text-slate-500 border-b border-[#F0EDE6] text-xs"
                 onClick={() => { setSelectedEmployee(null); setIsEmployeeDropdownOpen(false); }}
               >
                 — Select employee —
@@ -402,8 +479,8 @@ function RaiseCaseForm() {
                 <div className="p-4 text-center text-xs text-slate-500">No direct reports found.</div>
               ) : (
                 employees.map((emp) => (
-                  <div 
-                    key={emp._id} 
+                  <div
+                    key={emp._id}
                     className={`p-3 flex items-center cursor-pointer text-xs hover:bg-slate-100 ${selectedEmployee?._id === emp._id ? 'bg-[#0D2B55] text-white hover:bg-[#153B70]' : 'text-slate-800'}`}
                     onClick={() => { setSelectedEmployee(emp); setIsEmployeeDropdownOpen(false); }}
                   >
@@ -425,6 +502,13 @@ function RaiseCaseForm() {
         {/* Selected Employee Running/Past Cases Status Card */}
         {selectedEmployee && (
           <div className="mb-6 space-y-3">
+            {isFourthCaseBlocked && (
+              <div className="bg-[#FFF5F5] border border-[#FECACA] rounded-lg p-4 text-xs font-bold text-red-800 flex items-center gap-2">
+                <AlertTriangle size={15} className="text-red-600 shrink-0" />
+                Maximum of {MAX_CASES_PER_EMPLOYEE} cases reached within the last 6 months for this employee — a 4th case cannot be created.
+              </div>
+            )}
+
             {employeeCases.open.length > 0 && (
               <div className="bg-[#FFF5F5] border border-[#FECACA] rounded-lg p-4">
                 <div className="text-xs font-bold text-red-800 mb-1 flex items-center gap-2">
@@ -436,7 +520,7 @@ function RaiseCaseForm() {
                     <span className="font-semibold text-slate-800">
                       {c.caseId || 'DC-1048'} — {c.offences?.[0]?.offence || 'Offence'} with <span className="bg-[#FEF9C3] text-[#CA8A04] px-1.5 py-0.5 rounded font-bold">{c.offences?.[0]?.action || 'Warning'}</span>
                     </span>
-                    <button 
+                    <button
                       type="button"
                       onClick={() => setViewingCase(c)}
                       className="text-[#0D2B55] font-semibold hover:underline flex items-center gap-1 cursor-pointer"
@@ -451,12 +535,12 @@ function RaiseCaseForm() {
             {employeeCases.closed.length > 0 && (
               <div className="bg-[#F0FDF4] border border-[#BBF7D0] rounded-lg p-4">
                 <div className="text-xs font-semibold text-emerald-800 mb-1">
-                  This employee has {employeeCases.closed.length} past (closed) case on record
+                  This employee has {employeeCases.closed.length} past (closed) case on record (within 6 months)
                 </div>
                 {employeeCases.closed.map(c => (
                   <div key={c._id} className="flex items-center justify-between mt-2 pt-2 border-t border-emerald-100 text-xs">
                     <span className="text-slate-700">{c.caseId || 'DC-1044'} — {c.offences?.[0]?.offence || 'Offence'}</span>
-                    <button 
+                    <button
                       type="button"
                       onClick={() => setViewingCase(c)}
                       className="text-[#0D2B55] font-semibold hover:underline flex items-center gap-1 cursor-pointer"
@@ -483,35 +567,35 @@ function RaiseCaseForm() {
             <span className="text-[13px] font-bold text-slate-800">
               Offences <span className="font-normal text-[#8C827A]">(a single incident may involve more than one)</span>
             </span>
-            <button 
+            <button
               type="button"
               onClick={handleAddOffence}
               className="bg-white border border-[#D5CEBF] hover:bg-slate-50 text-slate-700 text-[12px] font-semibold px-3 py-1.5 rounded-lg shadow-2xs flex items-center gap-1.5 transition-colors cursor-pointer"
             >
-              <Plus size={14} /> Add offence 
+              <Plus size={14} /> Add offence
               <span className="w-3.5 h-3.5 rounded-full bg-[#0D2B55] text-[#E7C96A] text-[9px] font-bold italic flex items-center justify-center">i</span>
             </button>
           </div>
 
           <div className="space-y-4">
             {offences.map((off, index) => {
-              const matchedOffence = OFFENCES_DATA.find(o => o.text === off.offence);
-              const availableActions = matchedOffence ? matchedOffence.actions : [];
+              const occNum = off.offence ? getOccurrenceNumber(off.offence, qualifyingCases, dateRaised) : 1;
+              const availableActions = off.offence ? getActionsForOffenceAndOccurrence(off.offence, occNum) : [];
 
               return (
                 <div key={off.id || off._id || index} className="border border-[#E2DDD4] rounded-lg p-4 bg-white shadow-2xs">
                   <h3 className="text-xs font-bold text-[#0D2B55] mb-3">Offence {index + 1}</h3>
-                  
+
                   {off.offence && (
-                     <div className="mb-3 text-xs inline-flex items-center bg-[#FAF8F4] text-slate-700 px-2.5 py-1 rounded border border-[#E2DDD4]">
-                       {off.occurrence} <span className="text-[#DC2626] font-bold ml-1 tracking-wide">AW</span>
-                     </div>
+                    <div className="mb-3 text-xs inline-flex items-center bg-[#FAF8F4] text-slate-700 px-2.5 py-1 rounded border border-[#E2DDD4]">
+                      {off.occurrence} <span className="text-[#DC2626] font-bold ml-1 tracking-wide">AW</span>
+                    </div>
                   )}
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
                       <label className="block text-xs font-semibold text-slate-600 mb-1">Offence</label>
-                      <select 
+                      <select
                         className="w-full border border-[#D5CEBF] rounded-md p-2 text-xs focus:ring-[#0D2B55] focus:border-[#0D2B55] truncate bg-white shadow-2xs text-slate-800"
                         value={off.offence}
                         onChange={(e) => handleUpdateOffence(off.id || off._id, 'offence', e.target.value)}
@@ -524,7 +608,7 @@ function RaiseCaseForm() {
                     </div>
                     <div>
                       <label className="block text-xs font-semibold text-slate-600 mb-1">Recommended action</label>
-                      <select 
+                      <select
                         className="w-full border border-[#D5CEBF] rounded-md p-2 text-xs focus:ring-[#0D2B55] focus:border-[#0D2B55] bg-white shadow-2xs text-slate-800 disabled:bg-slate-50"
                         value={off.action}
                         onChange={(e) => handleUpdateOffence(off.id || off._id, 'action', e.target.value)}
@@ -546,8 +630,8 @@ function RaiseCaseForm() {
         {/* Date Raised */}
         <div className="mb-6 w-full max-w-sm">
           <label className="block text-[13px] font-bold text-slate-800 mb-2">Date raised</label>
-          <input 
-            type="date" 
+          <input
+            type="date"
             className="w-full border border-[#D5CEBF] rounded-md p-2 text-xs focus:ring-[#0D2B55] focus:border-[#0D2B55] shadow-2xs text-slate-800 bg-white"
             value={dateRaised}
             onChange={(e) => setDateRaised(e.target.value)}
@@ -557,7 +641,7 @@ function RaiseCaseForm() {
         {/* Statement of Facts */}
         <div className="mb-6">
           <label className="block text-[13px] font-bold text-slate-800 mb-2">Statement of facts</label>
-          <textarea 
+          <textarea
             className="w-full border border-[#D5CEBF] rounded-md p-3 text-xs focus:ring-[#0D2B55] focus:border-[#0D2B55] min-h-[100px] resize-y shadow-2xs text-slate-800 placeholder:text-slate-400"
             placeholder="What happened, investigations, employee response so far..."
             value={statement}
@@ -568,13 +652,13 @@ function RaiseCaseForm() {
         {/* Supporting Documents */}
         <div className="mb-6">
           <label className="text-[13px] font-bold text-slate-800 mb-2 flex items-center gap-1.5">
-            Supporting documents &amp; evidence 
+            Supporting documents &amp; evidence
             <span className="w-3.5 h-3.5 rounded-full bg-[#0D2B55] text-[#E7C96A] text-[9px] font-bold italic flex items-center justify-center">i</span>
           </label>
           <div className="w-full border border-dashed border-[#D5CEBF] rounded-lg p-5 bg-[#FAF8F4] flex items-center justify-center hover:bg-[#F5F2EB] transition-colors relative cursor-pointer">
-            <input 
-              type="file" 
-              multiple 
+            <input
+              type="file"
+              multiple
               accept="image/*, video/*, audio/*, .pdf, .doc, .docx, .txt"
               className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
               onChange={handleFileUpload}
@@ -583,31 +667,31 @@ function RaiseCaseForm() {
               <Paperclip size={16} /> Click to upload documents or images
             </div>
           </div>
-          
+
           {(files.length > 0 || existingFiles.length > 0) && (
-             <div className="mt-3 flex flex-wrap gap-2">
-               {existingFiles.map((file, i) => (
-                 <span key={`ex-${i}`} className="flex items-center gap-1.5 text-xs font-medium text-slate-700 bg-slate-100 px-3 py-1.5 rounded-md border border-slate-200">
-                   <Paperclip size={12} className="text-slate-500" />
-                   {file}
-                   <X size={12} className="cursor-pointer text-red-500 ml-1 hover:bg-red-100 rounded-full" onClick={() => removeExistingFile(file)} title="Remove file" />
-                 </span>
-               ))}
-               {files.map((file, i) => (
-                 <span key={`new-${i}`} className="flex items-center gap-1.5 text-xs font-medium text-slate-700 bg-[#FAF8F4] px-3 py-1.5 rounded-md border border-[#E2DDD4]">
-                   <Paperclip size={12} className="text-slate-500" />
-                   {file.name}
-                   <X size={12} className="cursor-pointer text-red-500 ml-1 hover:bg-red-100 rounded-full" onClick={() => removeNewFile(file)} title="Remove file" />
-                 </span>
-               ))}
-             </div>
+            <div className="mt-3 flex flex-wrap gap-2">
+              {existingFiles.map((file, i) => (
+                <span key={`ex-${i}`} className="flex items-center gap-1.5 text-xs font-medium text-slate-700 bg-slate-100 px-3 py-1.5 rounded-md border border-slate-200">
+                  <Paperclip size={12} className="text-slate-500" />
+                  {file}
+                  <X size={12} className="cursor-pointer text-red-500 ml-1 hover:bg-red-100 rounded-full" onClick={() => removeExistingFile(file)} title="Remove file" />
+                </span>
+              ))}
+              {files.map((file, i) => (
+                <span key={`new-${i}`} className="flex items-center gap-1.5 text-xs font-medium text-slate-700 bg-[#FAF8F4] px-3 py-1.5 rounded-md border border-[#E2DDD4]">
+                  <Paperclip size={12} className="text-slate-500" />
+                  {file.name}
+                  <X size={12} className="cursor-pointer text-red-500 ml-1 hover:bg-red-100 rounded-full" onClick={() => removeNewFile(file)} title="Remove file" />
+                </span>
+              ))}
+            </div>
           )}
         </div>
 
         {/* Serious Offence HR Alert Bar */}
         <div className="border border-[#FECACA] bg-[#FFF5F5] rounded-lg p-3.5 mb-6 flex items-center gap-3">
-          <input 
-            type="checkbox" 
+          <input
+            type="checkbox"
             id="seriousOffence"
             className="w-4 h-4 text-red-600 border-red-300 rounded focus:ring-red-500 cursor-pointer"
             checked={isSerious}
@@ -620,24 +704,24 @@ function RaiseCaseForm() {
 
         {/* Form Action Buttons */}
         <div className="flex items-center justify-end gap-3 pt-4 border-t border-[#F0EDE6]">
-          <button 
+          <button
             type="button"
             onClick={() => handleSubmit(true)}
             disabled={isSubmitting}
             className="bg-white border border-[#D5CEBF] hover:bg-slate-50 text-slate-700 text-xs font-semibold px-4 py-2 rounded-lg shadow-2xs flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
           >
             {isSubmitting ? <Loader2 size={14} className="animate-spin text-slate-500" /> : null}
-            {editId ? 'Update draft' : 'Save as draft'} 
+            {editId ? 'Update draft' : 'Save as draft'}
             <span className="w-3.5 h-3.5 rounded-full bg-[#0D2B55] text-[#E7C96A] text-[9px] font-bold italic flex items-center justify-center">i</span>
           </button>
-          <button 
+          <button
             type="button"
             onClick={() => handleSubmit(false)}
-            disabled={isSubmitting}
-            className="bg-[#0D2B55] hover:bg-[#153B70] text-white text-xs font-bold px-5 py-2.5 rounded-lg shadow-sm flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+            disabled={isSubmitting || isFourthCaseBlocked}
+            className="bg-[#0D2B55] hover:bg-[#153B70] text-white text-xs font-bold px-5 py-2.5 rounded-lg shadow-sm flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {isSubmitting ? <Loader2 size={14} className="animate-spin" /> : null}
-            Submit to HR 
+            Submit to HR
             <span className="w-3.5 h-3.5 rounded-full bg-[#1A3D6D] text-[#E7C96A] text-[9px] font-bold italic flex items-center justify-center">i</span>
           </button>
         </div>
@@ -665,34 +749,34 @@ function RaiseCaseForm() {
       {viewingCase && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
           <div className="bg-white rounded-xl shadow-2xl w-full max-w-2xl max-h-[85vh] flex flex-col font-sans animate-in zoom-in-95 duration-200">
-            
+
             {/* Modal Header */}
             <div className="px-6 py-4 border-b border-[#E2DDD4] flex items-center justify-between bg-[#FAF8F4] rounded-t-xl shrink-0">
               <h3 className="font-bold text-[#0D2B55] text-[16px]">
                 Full case history — {viewingCase.caseId || 'DC-1067'}
               </h3>
-              <button 
+              <button
                 type="button"
-                onClick={() => setViewingCase(null)} 
+                onClick={() => setViewingCase(null)}
                 className="p-1 text-slate-400 hover:text-slate-600 hover:bg-slate-200 rounded-full transition-colors cursor-pointer"
               >
                 <X size={18} strokeWidth={2.5} />
               </button>
             </div>
-            
+
             {/* Modal Scrollable Body */}
             <div className="p-6 overflow-y-auto flex-1 bg-white space-y-4">
-              
+
               {/* 1. Employee & charge */}
               <ModalSection number="1" title="Employee & charge">
                 <div className="grid grid-cols-[100px_1fr] gap-x-2 gap-y-2 mb-3 items-center">
                   <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">EMPLOYEE</span>
                   <span className="text-xs font-medium text-slate-900">{selectedEmployee?.name || 'Lesivou Bulabalavu'} — {selectedEmployee?.jobTitle || 'ICT Manager, ICT'}</span>
-                  
+
                   <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">SUPERVISOR</span>
                   <span className="text-xs font-medium text-slate-900">{viewingCase.supervisorName || 'Harbert Tom'}</span>
                 </div>
-                
+
                 <div className="border border-[#E2DDD4] rounded-lg p-3 bg-white mt-3">
                   <h4 className="font-bold text-[#0D2B55] text-xs mb-1.5 leading-tight">
                     {viewingCase.offences?.[0]?.offence || '16. Excessive/improper personal use of Company equipment (phone, PC, email, internet)'}
@@ -720,7 +804,7 @@ function RaiseCaseForm() {
                 <div className="grid grid-cols-[130px_1fr] gap-x-2 gap-y-2 mb-3 items-center">
                   <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">DATE RAISED</span>
                   <span className="text-xs font-mono text-slate-900">{formatDateString(viewingCase.dateRaised)}</span>
-                  
+
                   <span className="text-[11px] font-bold text-slate-500 uppercase tracking-wide">LM RECOMMENDED</span>
                   <span className="text-xs flex items-center gap-2 font-medium text-slate-900">
                     <span className="bg-[#E0E7FF] text-[#4F46E5] font-bold px-1.5 py-0.5 rounded text-[10px]">
@@ -735,7 +819,7 @@ function RaiseCaseForm() {
                     <AlertTriangle size={14} strokeWidth={2.5} /> Flagged as a serious offence — reported to HR immediately.
                   </div>
                 )}
-                
+
                 <div className="border border-[#E2DDD4] rounded-lg p-3 text-xs bg-[#FAF8F4] text-slate-700 min-h-[50px]">
                   {viewingCase.statement || 'No statement provided.'}
                 </div>
@@ -756,20 +840,20 @@ function RaiseCaseForm() {
                 {viewingCase.attachedFiles && viewingCase.attachedFiles.length > 0 ? (
                   <div className="flex flex-wrap gap-2">
                     {viewingCase.attachedFiles.map((file, idx) => {
-                       const fileName = typeof file === 'string' ? file : file.name;
-                       return (
-                         <a 
-                           key={idx} 
-                           href={getEvidenceUrl(fileName)} 
-                           target="_blank" 
-                           rel="noopener noreferrer"
-                           className="flex items-center gap-1.5 bg-[#FAF8F4] text-slate-700 hover:bg-[#F5F2EB] transition-colors px-2.5 py-1.5 rounded-md border border-[#E2DDD4] text-xs font-medium cursor-pointer"
-                           title="Click to preview or download"
-                         >
-                           <Paperclip size={14} className="text-slate-500" />
-                           {fileName}
-                         </a>
-                       )
+                      const fileName = typeof file === 'string' ? file : file.name;
+                      return (
+                        <a
+                          key={idx}
+                          href={getEvidenceUrl(fileName)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex items-center gap-1.5 bg-[#FAF8F4] text-slate-700 hover:bg-[#F5F2EB] transition-colors px-2.5 py-1.5 rounded-md border border-[#E2DDD4] text-xs font-medium cursor-pointer"
+                          title="Click to preview or download"
+                        >
+                          <Paperclip size={14} className="text-slate-500" />
+                          {fileName}
+                        </a>
+                      )
                     })}
                   </div>
                 ) : (
@@ -810,7 +894,7 @@ function RaiseCaseForm() {
 
             {/* Modal Footer */}
             <div className="p-4 border-t border-[#E2DDD4] bg-[#FAF8F4] flex justify-end rounded-b-xl shrink-0">
-              <button 
+              <button
                 type="button"
                 onClick={() => setViewingCase(null)}
                 className="px-6 py-2 bg-[#0D2B55] hover:bg-[#153B70] text-white text-xs font-bold rounded-lg transition-colors cursor-pointer shadow-sm"

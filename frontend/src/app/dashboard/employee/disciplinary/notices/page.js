@@ -7,27 +7,27 @@ import api from '../../../../../lib/api'; // Adjust path based on your folder st
 // Helper to calculate working days passed (skipping weekends)
 const getResponseStatus = (noticeDateStr) => {
   if (!noticeDateStr) return { isOverdue: false, daysLeft: 5, overdueBy: 0 };
-  
+
   const startDate = new Date(noticeDateStr);
   const today = new Date();
   startDate.setHours(0, 0, 0, 0);
   today.setHours(0, 0, 0, 0);
-  
+
   let daysPassed = 0;
   let curDate = new Date(startDate);
-  
+
   while (curDate < today) {
     const dayOfWeek = curDate.getDay();
-    if (dayOfWeek !== 0 && dayOfWeek !== 6) { 
+    if (dayOfWeek !== 0 && dayOfWeek !== 6) {
       daysPassed++;
     }
     curDate.setDate(curDate.getDate() + 1);
   }
-  
+
   if (daysPassed > 5) {
-     return { isOverdue: true, daysLeft: 0, overdueBy: daysPassed - 5 };
+    return { isOverdue: true, daysLeft: 0, overdueBy: daysPassed - 5 };
   } else {
-     return { isOverdue: false, daysLeft: 5 - daysPassed, overdueBy: 0 };
+    return { isOverdue: false, daysLeft: 5 - daysPassed, overdueBy: 0 };
   }
 };
 
@@ -35,7 +35,7 @@ export default function MyNotices() {
   const [loading, setLoading] = useState(true);
   const [cases, setCases] = useState([]);
   const [showInfo, setShowInfo] = useState(true);
-  
+
   // Modal states
   const [activeModal, setActiveModal] = useState(false);
   const [selectedCase, setSelectedCase] = useState(null);
@@ -50,7 +50,7 @@ export default function MyNotices() {
     try {
       setLoading(true);
       // FIX: Added /hr-queue prefix to match the router mounting path
-      const res = await api.get('/hr-queue/staff/my-notices'); 
+      const res = await api.get('/hr-queue/staff/my-notices');
       setCases(res.data?.data || []);
     } catch (error) {
       console.error("Failed to fetch My Notices:", error);
@@ -75,8 +75,7 @@ export default function MyNotices() {
     if (!responseText.trim()) return;
     setIsSubmitting(true);
     try {
-      // FIX: Use the new dedicated staff route that bypasses the HR role block
-      await api.post(`/hr-queue/staff/respond/${selectedCase._id}`, { response: responseText });
+      await api.post(`/disciplinary/hr-queue/${selectedCase._id}/record-response`, { response: responseText });
       closeModal();
       fetchMyNotices(); // Refresh to show the response text and updated status
     } catch (error) {
@@ -97,7 +96,7 @@ export default function MyNotices() {
 
   return (
     <div className="min-h-screen bg-[#FAF8F4] p-6 font-sans text-gray-800">
-      
+
       {/* Header */}
       <div className="mb-6">
         <h1 className="text-[22px] font-bold flex items-center gap-2 text-[#0f172a]">
@@ -145,12 +144,12 @@ export default function MyNotices() {
             const offence = c.offences?.[0] || {};
             const offenceText = offence.offence || 'Notice details pending';
             const occurrence = offence.occurrence || '1st';
-            
+
             // Extract code and action name based on the HR selection structure
             const proposedActionStr = offence.action || 'Written warning';
             const actionCode = proposedActionStr.includes('—') ? proposedActionStr.split('—')[0].trim() : proposedActionStr.charAt(0).toUpperCase();
             const actionName = proposedActionStr.includes('—') ? proposedActionStr.split('—')[1].trim() : proposedActionStr;
-            
+
             const isClosed = c.status === 'CLOSED';
             const hasResponded = !!c.employeeResponse;
             const { daysLeft, isOverdue } = getResponseStatus(c.noticeDate);
@@ -164,7 +163,7 @@ export default function MyNotices() {
                   </h3>
                   <p className="text-[13px] text-gray-500 mt-0.5">{offenceText}</p>
                 </div>
-                
+
                 <hr className="border-gray-100 mb-4" />
 
                 {/* Card Body */}
@@ -180,19 +179,19 @@ export default function MyNotices() {
                 {!isClosed && !hasResponded && (
                   <>
                     <div className="flex items-center gap-1.5 text-[12px] text-gray-500 mb-4">
-                      <Hourglass size={13} className="text-[#854d0e]" /> 
+                      <Hourglass size={13} className="text-[#854d0e]" />
                       {isOverdue ? (
                         <span className="text-red-600 font-bold">Response period overdue</span>
                       ) : (
                         <span>{daysLeft} working days left to respond</span>
                       )}
                     </div>
-                    
+
                     <div className="flex items-center gap-3">
                       <span className="bg-[#fffbeb] text-[#b45309] border border-[#fde68a] px-3 py-1 rounded-full text-[11px] font-bold">
                         Awaiting Response
                       </span>
-                      <button 
+                      <button
                         onClick={() => openRespondModal(c)}
                         className="bg-[#0f172a] text-white px-4 py-1.5 rounded text-[12px] font-bold hover:bg-gray-800 transition-colors"
                       >
@@ -208,22 +207,22 @@ export default function MyNotices() {
                     <div className="border border-gray-200 bg-[#f8fafc] rounded p-3 text-[13px] text-gray-600 italic">
                       Your response: "{c.employeeResponse}"
                     </div>
-                    
+
                     {isClosed ? (
                       <div className="flex items-center gap-3 pt-2">
                         <span className="text-[13px] text-gray-700">
-                          Decision: <span className="bg-[#fef2f2] text-[#b91c1c] px-1.5 py-0.5 rounded text-[11px] font-bold mr-1">D</span> 
+                          Decision: <span className="bg-[#fef2f2] text-[#b91c1c] px-1.5 py-0.5 rounded text-[11px] font-bold mr-1">D</span>
                           — Dismissal upheld by CEO
                         </span>
                       </div>
                     ) : (
                       <div className="flex items-center gap-3 pt-2">
                         <span className="bg-[#f1f5f9] text-[#475569] border border-[#cbd5e1] px-3 py-1 rounded-full text-[11px] font-bold flex items-center gap-1">
-                          <CheckCircle size={12}/> Response submitted — under review
+                          <CheckCircle size={12} /> Response submitted — under review
                         </span>
                       </div>
                     )}
-                    
+
                     {isClosed && (
                       <div className="mt-3">
                         <span className="bg-[#dcfce3] text-[#166534] px-3 py-1 rounded-full text-[11px] font-bold">Closed</span>
@@ -256,7 +255,7 @@ export default function MyNotices() {
 
               <div>
                 <label className="block text-[13px] font-bold text-gray-700 mb-2">Your response</label>
-                <textarea 
+                <textarea
                   className="w-full border border-gray-300 rounded p-3 text-sm min-h-[150px] outline-none focus:border-blue-500"
                   placeholder="Provide your account of the incident and any mitigating circumstances..."
                   value={responseText}
@@ -272,8 +271,8 @@ export default function MyNotices() {
               <button onClick={closeModal} className="px-4 py-2 text-sm font-bold text-gray-600 hover:text-gray-900 transition-colors">
                 Cancel
               </button>
-              <button 
-                onClick={submitResponse} 
+              <button
+                onClick={submitResponse}
                 disabled={!responseText.trim() || isSubmitting}
                 className="bg-[#0f172a] text-white text-sm font-bold px-6 py-2 rounded hover:bg-gray-800 transition-colors disabled:opacity-50 flex items-center gap-2"
               >

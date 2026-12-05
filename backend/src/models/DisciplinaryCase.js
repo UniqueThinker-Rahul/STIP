@@ -131,6 +131,22 @@ const disciplinaryCaseSchema = new mongoose.Schema({
     type: Date,
     default: null
   },
+  propertyRetrieval: {
+    status: {
+      type: String,
+      enum: ['NOT_STARTED', 'IN_PROGRESS', 'COMPLETED'],
+      default: 'NOT_STARTED'
+    },
+    items: [{
+      itemId: { type: mongoose.Schema.Types.ObjectId, ref: 'PropertyItem', default: null },
+      name: { type: String, required: true },
+      returned: { type: Boolean, default: false },
+      returnedAt: { type: Date, default: null },
+      notes: { type: String, default: '' }
+    }],
+    updatedAt: { type: Date, default: null },
+    updatedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null }
+  },
   auditTrail: [auditTrailSchema],
   attachedFiles: [{ type: String }], // Array of file names (can be upgraded to S3 URLs later)
 }, { timestamps: true });

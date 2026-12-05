@@ -88,6 +88,122 @@ const getResponseStatus = (noticeDateStr) => {
   }
 };
 
+function getEmployeeFullName(emp) {
+  const pd = emp?.personalDetails;
+  if (!pd) return '';
+  let firstName = pd.firstName || '';
+  let middleName = pd.middleName || '';
+  const lastName = pd.lastName || '';
+
+  if (!middleName && firstName.trim().includes(' ')) {
+    const parts = firstName.trim().split(/\s+/);
+    firstName = parts[0];
+    middleName = parts.slice(1).join(' ');
+  }
+
+  return [firstName, middleName, lastName]
+    .map((s) => String(s || '').trim())
+    .filter(Boolean)
+    .join(' ');
+}
+
+function getEmployeeIdStr(emp) {
+  return String(emp?.employeeId || '').trim();
+}
+
+function getEmployeeRoleText(emp) {
+  return emp?.employmentDetails?.jobTitle || emp?.employmentDetails?.department || '';
+}
+
+function EmployeeSearchCombobox({
+  employees,
+  loadingEmployees,
+  value,
+  placeholder,
+  inputClassName,
+  onChangeValue,
+  onSelectEmployee
+}) {
+  const [open, setOpen] = useState(false);
+  const wrapperRef = useRef(null);
+
+  useEffect(() => {
+    const handleOutsideClick = (e) => {
+      if (wrapperRef.current && !wrapperRef.current.contains(e.target)) {
+        setOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => document.removeEventListener('mousedown', handleOutsideClick);
+  }, []);
+
+  const query = String(value || '').trim().toLowerCase();
+  const filteredEmployees = employees.filter((emp) => {
+    const name = getEmployeeFullName(emp).toLowerCase();
+    const empId = getEmployeeIdStr(emp).toLowerCase();
+    if (!query) return true;
+    return name.includes(query) || empId.includes(query);
+  });
+
+  return (
+    <div ref={wrapperRef} className="relative flex-1">
+      <input
+        type="text"
+        placeholder={placeholder}
+        className={inputClassName}
+        value={value}
+        onFocus={() => setOpen(true)}
+        onChange={(e) => {
+          onChangeValue(e.target.value);
+          setOpen(true);
+        }}
+      />
+
+      {open && (
+        <div className="absolute left-0 right-0 top-full mt-1 z-[99999] bg-white border border-[#D1D5DB] rounded-xl shadow-xl max-h-48 overflow-y-auto text-left">
+          {loadingEmployees ? (
+            <div className="px-3 py-2 text-[11px] text-[#7C746C]">
+              Loading employees...
+            </div>
+          ) : filteredEmployees.length === 0 ? (
+            <div className="px-3 py-2 text-[11px] text-[#7C746C]">
+              No matching employees found
+            </div>
+          ) : (
+            filteredEmployees.map((emp, idx) => {
+              const name = getEmployeeFullName(emp) || 'Unknown Employee';
+              const empId = getEmployeeIdStr(emp);
+              const roleText = getEmployeeRoleText(emp);
+
+              return (
+                <button
+                  key={emp._id || `${empId}-${idx}`}
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    onSelectEmployee(emp, name, empId, roleText);
+                    setOpen(false);
+                  }}
+                  className="w-full px-3 py-2 text-left hover:bg-[#FAF8F4] flex items-center justify-between gap-2 border-b border-[#F0EDE6] last:border-b-0 transition-colors"
+                >
+                  <span className="text-xs font-medium text-[#0D2B55] truncate">
+                    {name}
+                  </span>
+                  {empId && (
+                    <span className="text-[10px] font-medium text-[#7C746C] bg-[#FAF8F4] border border-[#E2DDD4] px-1.5 py-0.5 rounded shrink-0">
+                      ID: {empId}
+                    </span>
+                  )}
+                </button>
+              );
+            })
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /* Unified TooltipBadge: strictly left-aligned text and left-anchored layout */
 function TooltipBadge({ text }) {
   const [show, setShow] = useState(false);
@@ -187,14 +303,16 @@ export default function HRQueue() {
   const [cases, setCases] = useState([]);
   const [smtMembers, setSmtMembers] = useState([]);
   const [loadingSmt, setLoadingSmt] = useState(false);
+  const [employees, setEmployees] = useState([]);
+  const [loadingEmployees, setLoadingEmployees] = useState(false);
   const [showInfo, setShowInfo] = useState(false);
   const [seriousAlerts, setSeriousAlerts] = useState([]);
 
   const [activeModal, setActiveModal] = useState(null);
   const [selectedCase, setSelectedCase] = useState(null);
   const [modalFormData, setModalFormData] = useState({});
-  const [witnesses, setWitnesses] = useState([{ name: '', statement: '' }]);
-  const [juryMembers, setJuryMembers] = useState([{ name: '', role: '' }]);
+  const [witnesses, setWitnesses] = useState([{ name: '', employeeId: '', statement: '' }]);
+  const [juryMembers, setJuryMembers] = useState([{ name: '', employeeId: '', role: '' }]);
   const [isJuryActive, setIsJuryActive] = useState(false);
 
   const printRef = useRef(null);
@@ -202,7 +320,21 @@ export default function HRQueue() {
   useEffect(() => {
     fetchQueueData();
     fetchSmtMembers();
+    fetchEmployees();
   }, []);
+
+  const fetchEmployees = async () => {
+    try {
+      setLoadingEmployees(true);
+      const res = await api.get('/users');
+      setEmployees(res.data?.data || []);
+    } catch (error) {
+      console.error("Failed to fetch employees:", error);
+      setEmployees([]);
+    } finally {
+      setLoadingEmployees(false);
+    }
+  };
 
   const fetchSmtMembers = async () => {
     try {
@@ -248,9 +380,21 @@ export default function HRQueue() {
       response: '',
       note: 'No response received within 5 working days.'
     });
-    setWitnesses(caseItem?.investigationDetails?.witnesses?.length ? caseItem.investigationDetails.witnesses : [{ name: '', statement: '' }]);
-    setJuryMembers([{ name: '', role: '' }]);
+    setWitnesses(
+      caseItem?.investigationDetails?.witnesses?.length
+        ? caseItem.investigationDetails.witnesses.map((w) => ({
+          name: w.name || '',
+          employeeId: w.employeeId || '',
+          statement: w.statement || ''
+        }))
+        : [{ name: '', employeeId: '', statement: '' }]
+    );
+    setJuryMembers([{ name: '', employeeId: '', role: '' }]);
     setIsJuryActive(false);
+
+    if ((action === 'investigate' || action === 'jury') && employees.length === 0) {
+      fetchEmployees();
+    }
 
     if (action === 'forward-smt' && smtMembers.length === 0) {
       fetchSmtMembers();
@@ -712,25 +856,84 @@ export default function HRQueue() {
                         </div>
                       )}
 
+                      {/* Status: INVESTIGATION_COMPLETE */}
+                      {currentStatus === 'INVESTIGATION_COMPLETE' && (
+                        <div className="flex flex-col gap-2">
+                          <div className="flex items-center gap-2">
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                onClick={() => handleAction('investigate', c)}
+                                className="border border-[#D1D5DB] bg-white hover:bg-gray-50 text-[#1F2937] text-[11px] font-medium px-3 py-1 rounded-lg shadow-xs transition-colors"
+                              >
+                                Investigation
+                              </button>
+                              <TooltipBadge
+                                text="Review or add to the investigation on file (findings, line manager discussion, witnesses, evidence)."
+                              />
+                            </div>
+
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                onClick={() => handleAction('issue-notice', c)}
+                                className="bg-[#0D2B55] hover:bg-[#153B70] text-white text-[11px] font-medium px-3 py-1 rounded-lg shadow-xs transition-colors"
+                              >
+                                Issue notice
+                              </button>
+                              <TooltipBadge
+                                text="Generate and issue the formal disciplinary notice to the employee, starting the 5 working-day response window."
+                              />
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            {c.isSerious && (
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  onClick={() => handleAction('jury', c)}
+                                  className="border border-[#D1D5DB] bg-white hover:bg-gray-50 text-[#1F2937] text-[11px] font-medium px-3 py-1 rounded-lg shadow-xs transition-colors"
+                                >
+                                  Jury of Peers
+                                </button>
+                                <TooltipBadge
+                                  text="Convene an impartial peer panel for an independent finding and recommendation (advisory)."
+                                />
+                              </div>
+                            )}
+
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                onClick={() => handleAction('letter', c)}
+                                className="border border-[#D1D5DB] bg-white hover:bg-gray-50 text-[#1F2937] text-[11px] font-medium px-3 py-1 rounded-lg shadow-xs transition-colors"
+                              >
+                                Letter
+                              </button>
+                              <TooltipBadge
+                                text="Generate a formatted disciplinary notice, auto-filled from the case, to print or save as PDF."
+                              />
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
                       {/* Status: AWAITING_RESPONSE */}
                       {currentStatus === 'AWAITING_RESPONSE' && (() => {
                         const { isOverdue } = getResponseStatus(c.noticeDate);
                         if (isOverdue) {
                           return (
-                            <div className="flex flex-col gap-2">
-                              <div className="flex items-center gap-2">
-                                <div className="inline-flex items-center gap-1">
-                                  <button
-                                    onClick={() => handleAction('proceed-no-response', c)}
-                                    className="border border-[#D1D5DB] bg-white hover:bg-gray-50 text-[#1F2937] text-[11px] font-medium px-3 py-1 rounded-lg shadow-xs transition-colors"
-                                  >
-                                    Proceed without response
-                                  </button>
-                                  <TooltipBadge
-                                    text="The 5 working-day window has passed with no response. Move the case to decision and record that no response was received."
-                                  />
-                                </div>
+                            <div className="flex flex-col gap-1.5 items-start">
+                              <div className="inline-flex items-center gap-1">
+                                <button
+                                  onClick={() => handleAction('proceed-no-response', c)}
+                                  className="border border-[#D1D5DB] bg-white hover:bg-gray-50 text-[#1F2937] text-[11px] font-medium px-3 py-1 rounded-lg shadow-xs transition-colors"
+                                >
+                                  Proceed without response
+                                </button>
+                                <TooltipBadge
+                                  text="The 5 working-day window has passed with no response. Move the case to decision and record that no response was received."
+                                />
+                              </div>
 
+                              <div className="flex items-center gap-2">
                                 <div className="inline-flex items-center gap-1">
                                   <button
                                     onClick={() => handleAction('record-response', c)}
@@ -742,9 +945,7 @@ export default function HRQueue() {
                                     text="Record the employee's reply to the notice. The case then goes to HR to forward to the CEO or SMT for the final decision."
                                   />
                                 </div>
-                              </div>
 
-                              <div className="flex justify-end pr-1">
                                 <div className="inline-flex items-center gap-1">
                                   <button
                                     onClick={() => handleAction('letter', c)}
@@ -790,8 +991,8 @@ export default function HRQueue() {
                         }
                       })()}
 
-                      {/* Status: DECISION_READY or Awaiting Decision */}
-                      {(currentStatus === 'DECISION_READY' || currentStatus === 'INVESTIGATION_COMPLETE') && (
+                      {/* Status: DECISION_READY */}
+                      {currentStatus === 'DECISION_READY' && (
                         <div className="flex flex-col gap-2">
                           <div className="flex items-center gap-2">
                             <div className="inline-flex items-center gap-1">
@@ -961,14 +1162,21 @@ export default function HRQueue() {
                     </label>
                     {witnesses.map((w, idx) => (
                       <div key={idx} className="flex gap-2 mb-2 items-center">
-                        <input
-                          type="text"
-                          placeholder="Witness name"
-                          className="w-1/3 border border-[#D1D5DB] rounded-xl p-2 text-xs outline-none focus:border-[#0D2B55]"
+                        <EmployeeSearchCombobox
+                          employees={employees}
+                          loadingEmployees={loadingEmployees}
                           value={w.name}
-                          onChange={(e) => {
+                          placeholder="Search witness name or ID"
+                          inputClassName="w-full border border-[#D1D5DB] rounded-xl p-2 text-xs outline-none focus:border-[#0D2B55]"
+                          onChangeValue={(val) => {
                             const newW = [...witnesses];
-                            newW[idx].name = e.target.value;
+                            newW[idx].name = val;
+                            setWitnesses(newW);
+                          }}
+                          onSelectEmployee={(_emp, empName, empId) => {
+                            const newW = [...witnesses];
+                            newW[idx].name = empId ? `${empName} (${empId})` : empName;
+                            newW[idx].employeeId = empId;
                             setWitnesses(newW);
                           }}
                         />
@@ -986,7 +1194,7 @@ export default function HRQueue() {
                         {idx === witnesses.length - 1 && (
                           <button
                             type="button"
-                            onClick={() => setWitnesses([...witnesses, { name: '', statement: '' }])}
+                            onClick={() => setWitnesses([...witnesses, { name: '', employeeId: '', statement: '' }])}
                             className="bg-[#8598A8] hover:bg-[#6D8396] text-white text-xs font-medium px-3 py-2 rounded-xl flex items-center gap-1 shrink-0 transition-colors shadow-xs"
                           >
                             <Plus size={14} /> Add witness
@@ -1471,14 +1679,24 @@ export default function HRQueue() {
                         </label>
                         {juryMembers.map((member, idx) => (
                           <div key={idx} className="flex gap-2 mb-2">
-                            <input
-                              type="text"
-                              placeholder="Member name"
-                              className="flex-1 border border-[#D1D5DB] rounded-xl p-2 text-xs bg-white outline-none focus:border-[#0D2B55]"
+                            <EmployeeSearchCombobox
+                              employees={employees}
+                              loadingEmployees={loadingEmployees}
                               value={member.name}
-                              onChange={(e) => {
+                              placeholder="Search member name or ID"
+                              inputClassName="w-full border border-[#D1D5DB] rounded-xl p-2 text-xs bg-white outline-none focus:border-[#0D2B55]"
+                              onChangeValue={(val) => {
                                 const newM = [...juryMembers];
-                                newM[idx].name = e.target.value;
+                                newM[idx].name = val;
+                                setJuryMembers(newM);
+                              }}
+                              onSelectEmployee={(_emp, empName, empId, roleText) => {
+                                const newM = [...juryMembers];
+                                newM[idx].name = empId ? `${empName} (${empId})` : empName;
+                                newM[idx].employeeId = empId;
+                                if (!newM[idx].role && roleText) {
+                                  newM[idx].role = roleText;
+                                }
                                 setJuryMembers(newM);
                               }}
                             />
@@ -1496,7 +1714,7 @@ export default function HRQueue() {
                             {idx === juryMembers.length - 1 && (
                               <button
                                 type="button"
-                                onClick={() => setJuryMembers([...juryMembers, { name: '', role: '' }])}
+                                onClick={() => setJuryMembers([...juryMembers, { name: '', employeeId: '', role: '' }])}
                                 className="bg-[#8598A8] hover:bg-[#6D8396] text-white px-3.5 py-2 rounded-xl text-xs font-medium flex items-center gap-1 shrink-0 transition-colors shadow-xs"
                               >
                                 <Plus size={14} /> Add member

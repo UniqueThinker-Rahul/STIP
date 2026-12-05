@@ -5,16 +5,15 @@ const {
   createOffence,
   updateOffence,
   deleteOffence,
+  getCategories,
   addCategory
 } = require('../controllers/offenceController');
-
-// Optional: Add your authentication & RBAC middleware here to guard write operations
-// e.g., router.use(protect, authorize('HR_ADMIN', 'ICT_ADMIN'));
 
 router.route('/')
   .get(getOffences)
   .post(createOffence);
 
+router.get('/categories', getCategories);
 router.post('/categories', addCategory);
 
 router.route('/:id')
