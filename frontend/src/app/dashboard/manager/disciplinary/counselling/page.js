@@ -1,14 +1,90 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from 'react';
-import { Info, X, ChevronDown, Loader2 } from 'lucide-react';
-import api from '../../../../../lib/api'; 
+import { Info, X, ChevronDown, Loader2, Plus } from 'lucide-react';
+import api from '../../../../../lib/api';
+
+const ACTIONS = {
+  A: "A — Admonishment (verbal warning)",
+  R: "R — Written warning",
+  S3: "S3 — 3-day suspension (unpaid)",
+  S10: "S10 — 10-day suspension (unpaid)",
+  S20: "S20 — 20-day suspension (unpaid)",
+  D: "D — Dismissal"
+};
+
+const ESCALATION_OFFENCES = [
+  { text: "1. Unexcused tardiness (late without good reason)", actions: [ACTIONS.A, ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.D], range: "A → D" },
+  { text: "2. Unexcused or unauthorised absence (AWOL)", actions: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], range: "R → D" },
+  { text: "3. Abandonment of position", actions: [ACTIONS.D], range: "D" },
+  { text: "4. Leaving assigned job during working hours without permission", actions: [ACTIONS.A, ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], range: "A → D" },
+  { text: "5. Loafing, idleness, wasting time", actions: [ACTIONS.A, ACTIONS.R, ACTIONS.S3, ACTIONS.S20, ACTIONS.D], range: "A → D" },
+  { text: "6. Careless or negligent workmanship causing waste or delay", actions: [ACTIONS.A, ACTIONS.R, ACTIONS.S10, ACTIONS.D], range: "A → D" },
+  { text: "7. Traffic violation, reckless driving, improper vehicle operation", actions: [ACTIONS.A, ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], range: "A → D" },
+  { text: "8. Ignoring safety precautions or not using safety clothing/equipment", actions: [ACTIONS.S10, ACTIONS.S20, ACTIONS.D], range: "S10 → D" },
+  { text: "9. Smoking in \"No Smoking\" areas; matches/lighters in explosive areas", actions: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], range: "R → D" },
+  { text: "10. Carrying explosives, firearms or lethal weapons without authorisation", actions: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], range: "R → D" },
+  { text: "11. Endangering the safety of, or injuring, other personnel", actions: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], range: "R → D" },
+  { text: "12. Failure to report a personal injury or accident at work", actions: [ACTIONS.A, ACTIONS.R, ACTIONS.S3], range: "A → S3" },
+  { text: "13. Deliberate failure/delay in carrying out instructions (e.g. monthly reports)", actions: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.D], range: "R → D" },
+  { text: "14. Sleeping on duty (public safety NOT endangered)", actions: [ACTIONS.A, ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.D], range: "A → D" },
+  { text: "15. Physical/verbal abuse, disrespect, gossip, insulting language, defamation", actions: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], range: "R → D" },
+  { text: "16. Excessive/improper personal use of Company equipment (phone, PC, email, internet)", actions: [ACTIONS.A, ACTIONS.R, ACTIONS.S3, ACTIONS.S10], range: "A → S10" },
+  { text: "17. Outside employment or financial interest without CEO approval", actions: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], range: "R → D" },
+  { text: "18. Outside activities/relationships creating a conflict of interest", actions: [ACTIONS.A, ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], range: "A → D" },
+  { text: "19. Unauthorised access/disclosure/misuse of confidential info or PII", actions: [ACTIONS.A, ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], range: "A → D" },
+  { text: "20. Inappropriate fraternisation (abuse of chain-of-command relationships)", actions: [ACTIONS.D], range: "D" },
+  { text: "21. Insubordination — refusing a proper order or abusive language to supervisors", actions: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], range: "R → D" },
+  { text: "22. Reporting for / being on duty under the influence of intoxicants", actions: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], range: "R → D" },
+  { text: "23. Giving or selling intoxicants to others on Company premises", actions: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], range: "R → D" },
+  { text: "24. Gambling or unlawful betting on Company premises", actions: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], range: "R → D" },
+  { text: "25. Promotion of gambling on Company premises", actions: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], range: "R → D" },
+  { text: "26. Indebtedness — not paying just financial obligations to the Company in good faith", actions: [ACTIONS.A, ACTIONS.R, ACTIONS.D], range: "A → D" },
+  { text: "27. Actual or attempted theft of Company or personal property", actions: [ACTIONS.D], range: "D" },
+  { text: "28. Falsifying attendance records (for self or another)", actions: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], range: "R → D" },
+  { text: "29. Falsification/concealment of material facts; forging records; false info", actions: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], range: "R → D" },
+  { text: "30. Loss, damage or unauthorised use of Company property", actions: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], range: "R → D" },
+  { text: "31. Wilful unofficial use of Company vehicle", actions: [ACTIONS.S20, ACTIONS.D], range: "S20 → D" },
+  { text: "32. Borrowing from a subordinate; borrowing/lending over $20 on premises", actions: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], range: "R → D" },
+  { text: "33. Soliciting contributions / promoting unendorsed campaigns on premises", actions: [ACTIONS.A, ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.D], range: "A → D" },
+  { text: "34. Selling tickets, goods, commodities or services on Company premises", actions: [ACTIONS.A, ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], range: "A → D" },
+  { text: "35. Accepting/soliciting gifts or gratuities from those doing business with Company", actions: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], range: "R → D" },
+  { text: "36. Engaging in black-market activity (e.g. selling Company fuel privately)", actions: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], range: "R → D" },
+  { text: "37. Accepting bribes or improper payments for favourable treatment", actions: [ACTIONS.D], range: "D" },
+  { text: "38. Misconduct off duty (where it creates risk to safety, operations or trust)", actions: [ACTIONS.A, ACTIONS.R, ACTIONS.S3, ACTIONS.D], range: "A → D" },
+  { text: "39. Refusal to testify or furnish information in Company investigations", actions: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], range: "R → D" },
+  { text: "40. Failure of security directives; failure to safeguard sensitive information", actions: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], range: "R → D" }
+];
+
+function ActionInfoTooltip({ text }) {
+  const [show, setShow] = useState(false);
+
+  return (
+    <span
+      className="relative inline-flex items-center ml-1"
+      onMouseEnter={() => setShow(true)}
+      onMouseLeave={() => setShow(false)}
+    >
+      <span
+        className="w-3.5 h-3.5 rounded-full bg-slate-200 text-slate-600 text-[9px] font-bold inline-flex items-center justify-center cursor-help select-none"
+        aria-label={text}
+      >
+        i
+      </span>
+      {show && (
+        <span className="absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 z-50 w-56 px-2.5 py-1.5 bg-[#0f172a] text-white text-[11px] font-normal rounded-md shadow-lg pointer-events-none whitespace-normal text-left">
+          {text}
+        </span>
+      )}
+    </span>
+  );
+}
 
 export default function Counselling() {
   const [showInfoBox, setShowInfoBox] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  
+
   // Dynamic Data State
   const [employees, setEmployees] = useState([]);
   const [counsellings, setCounsellings] = useState([]);
@@ -16,26 +92,40 @@ export default function Counselling() {
   const [isLoadingCounsellings, setIsLoadingCounsellings] = useState(true);
   const [isEmployeeDropdownOpen, setIsEmployeeDropdownOpen] = useState(false);
   const [viewingRecord, setViewingRecord] = useState(null);
-  
+
+  // Edit Counselling Modal State
+  const [editingRecord, setEditingRecord] = useState(null);
+  const [editIssue, setEditIssue] = useState('');
+  const [editDiscussed, setEditDiscussed] = useState('');
+  const [editOutcome, setEditOutcome] = useState('Resolved');
+  const [editDate, setEditDate] = useState('');
+  const [isUpdatingRecord, setIsUpdatingRecord] = useState(false);
+
+  // Escalate Counselling Modal State
+  const [escalatingRecord, setEscalatingRecord] = useState(null);
+  const [escalateOffences, setEscalateOffences] = useState([{ id: 1, offence: '', action: '', occurrence: '1st occurrence' }]);
+  const [escalateDateRaised, setEscalateDateRaised] = useState(new Date().toISOString().split('T')[0]);
+  const [isEscalating, setIsEscalating] = useState(false);
+
   // Form State
   const [selectedEmployee, setSelectedEmployee] = useState(null);
   const [issue, setIssue] = useState('');
   const [discussed, setDiscussed] = useState('');
   const [outcome, setOutcome] = useState('Resolved');
   const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
-  
+
   const dropdownRef = useRef(null);
 
   const fetchTeamMembers = async () => {
     try {
       const res = await api.get('/users/my-team').catch(() => ({ data: { data: [] } }));
       const myTeam = res.data?.data || [];
-      
+
       const teamWithCases = await Promise.all(myTeam.map(async (emp) => {
         const caseRes = await api.get(`/disciplinary/employee/${emp._id}`).catch(() => ({ data: { data: [] } }));
         const allCases = caseRes.data?.data || [];
         const openCases = allCases.filter(c => c.status !== 'CLOSED' && c.status !== 'RESOLVED' && c.status !== 'WITHDRAWN');
-        
+
         return {
           _id: emp._id,
           name: `${emp.personalDetails?.firstName || ''} ${emp.personalDetails?.lastName || ''}`.trim(),
@@ -79,19 +169,19 @@ export default function Counselling() {
   const handleSave = async () => {
     if (!selectedEmployee) return alert("Please select an employee.");
     if (!issue.trim() || !discussed.trim()) return alert("Please fill out the issue and discussion details.");
-    
+
     try {
       setIsSubmitting(true);
       const payload = { employeeId: selectedEmployee._id, issue, discussed, outcome, date };
       await api.post('/disciplinary/counselling', payload);
-      
+
       setIsModalOpen(false);
       setSelectedEmployee(null);
       setIssue('');
       setDiscussed('');
       setOutcome('Resolved');
       setDate(new Date().toISOString().split('T')[0]);
-      
+
       await fetchCounsellings();
     } catch (error) {
       console.error("Error saving counselling:", error);
@@ -101,19 +191,116 @@ export default function Counselling() {
     }
   };
 
+  const openEditModal = (record) => {
+    setEditingRecord(record);
+    setEditIssue(record.issue || '');
+    setEditDiscussed(record.discussed || '');
+    setEditOutcome(record.outcome || 'Resolved');
+    setEditDate(record.date ? new Date(record.date).toISOString().split('T')[0] : new Date().toISOString().split('T')[0]);
+  };
+
+  const handleSaveEdit = async () => {
+    if (!editingRecord) return;
+    try {
+      setIsUpdatingRecord(true);
+      await api.put(`/disciplinary/counselling/${editingRecord._id}`, {
+        issue: editIssue,
+        discussed: editDiscussed,
+        outcome: editOutcome,
+        date: editDate
+      });
+      setEditingRecord(null);
+      await fetchCounsellings();
+    } catch (error) {
+      console.error("Error updating counselling:", error);
+      alert("Failed to update counselling record.");
+    } finally {
+      setIsUpdatingRecord(false);
+    }
+  };
+
+  const handleDeleteCounselling = async (record) => {
+    if (!record?._id) return;
+    try {
+      await api.delete(`/disciplinary/counselling/${record._id}`);
+      await fetchCounsellings();
+    } catch (error) {
+      console.error("Error deleting counselling:", error);
+      alert("Failed to delete counselling record.");
+    }
+  };
+
+  const openEscalateModal = (record) => {
+    setEscalatingRecord(record);
+    setEscalateOffences([{ id: 1, offence: '', action: '', occurrence: '1st occurrence' }]);
+    setEscalateDateRaised(new Date().toISOString().split('T')[0]);
+  };
+
+  const handleAddEscalateOffence = () => {
+    setEscalateOffences([
+      ...escalateOffences,
+      { id: escalateOffences.length + 1, offence: '', action: '', occurrence: '1st occurrence' }
+    ]);
+  };
+
+  const handleUpdateEscalateOffence = (id, field, value) => {
+    setEscalateOffences(escalateOffences.map(off => {
+      if (off.id === id) {
+        const updated = { ...off, [field]: value };
+        if (field === 'offence') {
+          const matched = ESCALATION_OFFENCES.find(o => o.text === value);
+          updated.occurrence = '1st occurrence';
+          updated.action = matched && matched.actions.length === 1 ? matched.actions[0] : '';
+        }
+        return updated;
+      }
+      return off;
+    }));
+  };
+
+  const handleConfirmEscalate = async () => {
+    if (!escalatingRecord) return;
+    const validOffences = escalateOffences.filter(o => o.offence && o.action);
+    if (validOffences.length === 0) {
+      alert("Please select an offence and a recommended action.");
+      return;
+    }
+
+    try {
+      setIsEscalating(true);
+      await api.post(`/disciplinary/counselling/${escalatingRecord._id}/escalate`, {
+        offences: validOffences.map(o => ({
+          offence: o.offence,
+          action: o.action,
+          occurrence: o.occurrence
+        })),
+        dateRaised: escalateDateRaised,
+        statement: escalatingRecord.discussed || escalatingRecord.issue || ''
+      });
+
+      setEscalatingRecord(null);
+      await fetchCounsellings();
+    } catch (error) {
+      console.error("Error escalating counselling:", error);
+      alert(error.response?.data?.message || "Failed to escalate counselling to a formal case.");
+    } finally {
+      setIsEscalating(false);
+    }
+  };
+
   // Safe renderer to handle both populated and unpopulated employee references
   const getEmployeeDisplay = (empData) => {
     if (!empData) return { name: 'Unknown Employee', title: 'Unknown' };
     if (typeof empData === 'object' && empData.personalDetails) {
-      return { 
+      return {
         name: `${empData.personalDetails.firstName || ''} ${empData.personalDetails.lastName || ''}`.trim(),
-        title: empData.employmentDetails?.jobTitle || 'Employee' 
+        title: empData.employmentDetails?.jobTitle || 'Employee'
       };
     }
     // Fallback: If empData is just an ID string, find them in the team array
     const matched = employees.find(e => e._id === empData || e.originalData?._id === empData);
     if (matched) return { name: matched.name, title: matched.jobTitle };
-    
+
     return { name: 'Unknown Employee', title: 'Employee' };
   };
 
@@ -126,7 +313,7 @@ export default function Counselling() {
           </h1>
           <p className="text-sm text-gray-500">The informal first step — counsel and record before any formal case</p>
         </div>
-        <button 
+        <button
           onClick={() => setIsModalOpen(true)}
           className="bg-[#0f172a] text-white px-4 py-2 rounded-md text-sm font-semibold flex items-center gap-2 hover:bg-gray-800 transition-colors shadow-sm"
         >
@@ -168,20 +355,22 @@ export default function Counselling() {
             <table className="w-full text-left text-sm whitespace-nowrap">
               <thead className="bg-gray-50 border-b border-gray-200 text-[11px] font-bold text-gray-500 uppercase tracking-wider">
                 <tr>
-                  <th className="px-4 py-3.5">Date</th>
+                  <th className="px-4 py-3.5">Ref</th>
                   <th className="px-4 py-3.5">Employee</th>
-                  <th className="px-4 py-3.5">Issue / Concern</th>
+                  <th className="px-4 py-3.5">Issue</th>
+                  <th className="px-4 py-3.5">Date</th>
                   <th className="px-4 py-3.5">Outcome</th>
-                  <th className="px-4 py-3.5 text-right"></th>
+                  <th className="px-4 py-3.5 text-right">Manage</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
-                {counsellings.map((c) => {
+                {counsellings.map((c, index) => {
                   const empDisplay = getEmployeeDisplay(c.employeeId);
+                  const refLabel = c.refCode || `CN-${2001 + index}`;
                   return (
                     <tr key={c._id} className="hover:bg-gray-50 transition-colors group">
-                      <td className="px-4 py-4 font-medium text-gray-700">
-                        {new Date(c.date).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })}
+                      <td className="px-4 py-4 font-semibold text-xs text-gray-700">
+                        {refLabel}
                       </td>
                       <td className="px-4 py-4">
                         <div className="font-bold text-[#0f172a]">{empDisplay.name}</div>
@@ -190,23 +379,60 @@ export default function Counselling() {
                       <td className="px-4 py-4 text-xs text-gray-600 max-w-[200px] truncate" title={c.issue}>
                         {c.issue}
                       </td>
+                      <td className="px-4 py-4 font-medium text-xs text-gray-700">
+                        {new Date(c.date).toISOString().split('T')[0]}
+                      </td>
                       <td className="px-4 py-4">
-                        <span className={`px-2.5 py-1 rounded-md text-[11px] font-bold shadow-sm border ${
-                          c.outcome === 'Resolved' ? 'bg-green-50 text-green-700 border-green-200' :
-                          c.outcome === 'Verbal admonishment' ? 'bg-yellow-50 text-yellow-700 border-yellow-200' :
-                          c.outcome === 'Referred to EAP' ? 'bg-blue-50 text-blue-700 border-blue-200' :
-                          'bg-gray-100 text-gray-700 border-gray-200'
-                        }`}>
-                          {c.outcome}
-                        </span>
+                        {c.isEscalated ? (
+                          <div className="inline-flex flex-col gap-1">
+                            <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-200 w-fit">
+                              Escalated
+                            </span>
+                            {c.escalatedCaseId && (
+                              <span className="text-[11px] text-gray-500">→ {c.escalatedCaseId}</span>
+                            )}
+                          </div>
+                        ) : (
+                          <span className={`px-2.5 py-1 rounded-md text-[11px] font-bold shadow-sm border ${c.outcome === 'Resolved' ? 'bg-green-50 text-green-700 border-green-200' :
+                            c.outcome === 'Verbal admonishment' ? 'bg-yellow-50 text-yellow-700 border-yellow-200' :
+                              c.outcome === 'Referred to EAP' ? 'bg-blue-50 text-blue-700 border-blue-200' :
+                                'bg-gray-100 text-gray-700 border-gray-200'
+                            }`}>
+                            {c.outcome}
+                          </span>
+                        )}
                       </td>
                       <td className="px-4 py-4 text-right">
-                        <button 
-                          onClick={() => setViewingRecord(c)}
-                          className="text-[12px] font-bold text-gray-600 border border-gray-300 bg-white px-3 py-1.5 rounded hover:bg-gray-50 shadow-sm transition-colors"
-                        >
-                          View log
-                        </button>
+                        {c.isEscalated ? (
+                          <span className="text-xs italic text-gray-400">Turned into a formal case</span>
+                        ) : (
+                          <div className="inline-flex items-center gap-2 justify-end">
+                            <button
+                              type="button"
+                              onClick={() => openEscalateModal(c)}
+                              className="inline-flex items-center text-[11px] font-semibold text-[#0f172a] border border-gray-300 bg-white px-2.5 py-1 rounded hover:bg-gray-50 cursor-pointer"
+                            >
+                              Escalate
+                              <ActionInfoTooltip text="Turn this counselling record into a formal case" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => openEditModal(c)}
+                              className="inline-flex items-center text-[11px] font-semibold text-gray-700 border border-gray-300 bg-white px-2.5 py-1 rounded hover:bg-gray-50 cursor-pointer"
+                            >
+                              Edit
+                              <ActionInfoTooltip text="Edit this record" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteCounselling(c)}
+                              className="inline-flex items-center text-[11px] font-semibold text-red-700 border border-red-200 bg-red-50/60 px-2.5 py-1 rounded hover:bg-red-100/60 cursor-pointer"
+                            >
+                              Delete
+                              <ActionInfoTooltip text="Permanently delete this audit record" />
+                            </button>
+                          </div>
+                        )}
                       </td>
                     </tr>
                   );
@@ -226,11 +452,11 @@ export default function Counselling() {
                 <X size={20} strokeWidth={2.5} />
               </button>
             </div>
-            
+
             <div className="p-6 space-y-5">
               <div className="relative" ref={dropdownRef}>
                 <label className="block text-sm font-semibold text-gray-700 mb-1.5">Employee <span className="text-red-500">*</span></label>
-                <div 
+                <div
                   className="w-full border border-gray-300 rounded-md p-2.5 flex items-center justify-between cursor-pointer hover:border-gray-400 bg-white transition-colors shadow-sm"
                   onClick={() => !isLoadingEmployees && setIsEmployeeDropdownOpen(!isEmployeeDropdownOpen)}
                 >
@@ -246,8 +472,8 @@ export default function Counselling() {
                       — Select employee —
                     </div>
                     {employees.map((emp) => (
-                      <div 
-                        key={emp._id} 
+                      <div
+                        key={emp._id}
                         className={`p-2.5 flex items-center cursor-pointer text-sm hover:bg-gray-100 ${selectedEmployee?._id === emp._id ? 'bg-[#f8fafc] font-medium text-[#0f172a]' : 'text-gray-700'}`}
                         onClick={() => { setSelectedEmployee(emp); setIsEmployeeDropdownOpen(false); }}
                       >
@@ -267,8 +493,8 @@ export default function Counselling() {
 
               <div>
                 <label className="block text-sm font-semibold text-gray-700 mb-1.5">Issue / concern</label>
-                <input 
-                  type="text" 
+                <input
+                  type="text"
                   placeholder="What performance or conduct problem occurred..."
                   className="w-full border border-gray-300 rounded-md p-2.5 text-sm focus:ring-blue-500 focus:border-blue-500 shadow-sm"
                   value={issue}
@@ -278,7 +504,7 @@ export default function Counselling() {
 
               <div>
                 <label className="block text-sm font-semibold text-gray-700 mb-1.5">What was discussed</label>
-                <textarea 
+                <textarea
                   placeholder="The counselling conversation, and any agreement reached..."
                   className="w-full border border-gray-300 rounded-md p-2.5 text-sm focus:ring-blue-500 focus:border-blue-500 min-h-[100px] resize-y shadow-sm"
                   value={discussed}
@@ -289,7 +515,7 @@ export default function Counselling() {
               <div className="grid grid-cols-2 gap-4">
                 <div>
                   <label className="block text-sm font-semibold text-gray-700 mb-1.5">Outcome</label>
-                  <select 
+                  <select
                     className="w-full border border-gray-300 rounded-md p-2.5 text-sm focus:ring-blue-500 focus:border-blue-500 bg-white shadow-sm cursor-pointer"
                     value={outcome}
                     onChange={(e) => setOutcome(e.target.value)}
@@ -302,8 +528,8 @@ export default function Counselling() {
                 </div>
                 <div>
                   <label className="block text-sm font-semibold text-gray-700 mb-1.5">Date</label>
-                  <input 
-                    type="date" 
+                  <input
+                    type="date"
                     className="w-full border border-gray-300 rounded-md p-2.5 text-sm focus:ring-blue-500 focus:border-blue-500 shadow-sm cursor-pointer"
                     value={date}
                     onChange={(e) => setDate(e.target.value)}
@@ -317,18 +543,226 @@ export default function Counselling() {
             </div>
 
             <div className="p-5 border-t border-gray-100 flex justify-end gap-3 bg-gray-50 rounded-b-lg">
-              <button 
+              <button
                 onClick={() => setIsModalOpen(false)}
                 className="px-4 py-2 text-sm font-semibold text-gray-600 hover:text-gray-800 transition-colors"
               >
                 Cancel
               </button>
-              <button 
+              <button
                 onClick={handleSave}
                 disabled={isSubmitting}
                 className="px-6 py-2 rounded-md text-sm font-semibold text-white bg-[#0f172a] hover:bg-gray-800 shadow-sm transition-colors flex items-center gap-2 disabled:opacity-50"
               >
                 {isSubmitting ? <Loader2 size={16} className="animate-spin" /> : null} Save
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Counselling Modal */}
+      {editingRecord && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
+          <div className="bg-white rounded-lg shadow-xl w-full max-w-[560px] flex flex-col font-sans">
+            <div className="p-5 border-b border-gray-100 flex items-center justify-between">
+              <h3 className="font-bold text-[#0f172a] text-lg">
+                Edit {editingRecord.refCode || 'Counselling Record'}
+              </h3>
+              <button onClick={() => setEditingRecord(null)} className="text-gray-400 hover:text-gray-700 transition-colors cursor-pointer">
+                <X size={20} strokeWidth={2.5} />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-4">
+              <div>
+                <label className="block text-sm font-semibold text-gray-700 mb-1">Employee</label>
+                <div className="w-full border border-gray-200 bg-gray-50 rounded-md p-2.5 text-sm text-gray-700">
+                  {getEmployeeDisplay(editingRecord.employeeId).name} — {getEmployeeDisplay(editingRecord.employeeId).title}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-sm font-semibold text-gray-700 mb-1">Issue / concern</label>
+                <input
+                  type="text"
+                  className="w-full border border-gray-300 rounded-md p-2.5 text-sm"
+                  value={editIssue}
+                  onChange={(e) => setEditIssue(e.target.value)}
+                />
+              </div>
+
+              <div>
+                <label className="block text-sm font-semibold text-gray-700 mb-1">What was discussed</label>
+                <textarea
+                  className="w-full border border-gray-300 rounded-md p-2.5 text-sm min-h-[90px]"
+                  value={editDiscussed}
+                  onChange={(e) => setEditDiscussed(e.target.value)}
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-4">
+                <div>
+                  <label className="block text-sm font-semibold text-gray-700 mb-1">Outcome</label>
+                  <select
+                    className="w-full border border-gray-300 rounded-md p-2.5 text-sm bg-white"
+                    value={editOutcome}
+                    onChange={(e) => setEditOutcome(e.target.value)}
+                  >
+                    <option value="Resolved">Resolved</option>
+                    <option value="Verbal admonishment">Verbal admonishment</option>
+                    <option value="Referred to EAP">Referred to EAP</option>
+                    <option value="No further action">No further action</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-sm font-semibold text-gray-700 mb-1">Date</label>
+                  <input
+                    type="date"
+                    className="w-full border border-gray-300 rounded-md p-2.5 text-sm"
+                    value={editDate}
+                    onChange={(e) => setEditDate(e.target.value)}
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="p-5 border-t border-gray-100 flex justify-end gap-3 bg-gray-50 rounded-b-lg">
+              <button
+                type="button"
+                onClick={() => setEditingRecord(null)}
+                className="px-4 py-2 text-sm font-semibold text-gray-600 hover:text-gray-800 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveEdit}
+                disabled={isUpdatingRecord}
+                className="px-5 py-2 rounded-md text-sm font-semibold text-white bg-[#0f172a] hover:bg-gray-800 flex items-center gap-2 disabled:opacity-50 cursor-pointer"
+              >
+                {isUpdatingRecord ? <Loader2 size={15} className="animate-spin" /> : null}
+                Save changes
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Escalate Counselling to Formal Case Modal */}
+      {escalatingRecord && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
+          <div className="bg-white rounded-lg shadow-xl w-full max-w-[600px] flex flex-col font-sans max-h-[90vh] overflow-y-auto">
+            <div className="p-5 border-b border-gray-100 flex items-center justify-between">
+              <h3 className="font-bold text-[#0f172a] text-lg">
+                Escalate {escalatingRecord.refCode || 'CN-2001'} to a formal case
+              </h3>
+              <button onClick={() => setEscalatingRecord(null)} className="text-gray-400 hover:text-gray-700 transition-colors cursor-pointer">
+                <X size={20} strokeWidth={2.5} />
+              </button>
+            </div>
+
+            <div className="p-6 space-y-5">
+              <div className="bg-gray-50 border border-gray-200 rounded-md p-3">
+                <div className="text-[10px] font-bold text-gray-500 uppercase tracking-wider">
+                  CARRYING FORWARD FROM COUNSELLING
+                </div>
+                <div className="text-xs font-semibold text-[#0f172a] mt-1">
+                  {getEmployeeDisplay(escalatingRecord.employeeId).name} • {escalatingRecord.issue}
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <span className="text-xs font-bold text-gray-800">
+                    Offences <span className="font-normal text-gray-500">(a single incident may involve more than one)</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleAddEscalateOffence}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-gray-700 border border-gray-300 bg-white px-2.5 py-1 rounded hover:bg-gray-50 cursor-pointer"
+                  >
+                    <Plus size={13} /> Add offence
+                  </button>
+                </div>
+
+                <div className="space-y-3">
+                  {escalateOffences.map((off, idx) => {
+                    const matched = ESCALATION_OFFENCES.find(o => o.text === off.offence);
+                    return (
+                      <div key={off.id} className="border border-gray-200 rounded-md p-3.5 bg-white space-y-3">
+                        <div className="text-xs font-bold text-[#0f172a]">Offence {idx + 1}</div>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <label className="block text-xs font-semibold text-gray-600 mb-1">Offence</label>
+                            <select
+                              className="w-full border border-gray-300 rounded-md p-2 text-xs bg-white"
+                              value={off.offence}
+                              onChange={(e) => handleUpdateEscalateOffence(off.id, 'offence', e.target.value)}
+                            >
+                              <option value="">— Select offence —</option>
+                              {ESCALATION_OFFENCES.map((item, i) => (
+                                <option key={i} value={item.text}>{item.text}</option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label className="block text-xs font-semibold text-gray-600 mb-1">Recommended action</label>
+                            <select
+                              className="w-full border border-gray-300 rounded-md p-2 text-xs bg-white disabled:bg-gray-50"
+                              value={off.action}
+                              disabled={!off.offence}
+                              onChange={(e) => handleUpdateEscalateOffence(off.id, 'action', e.target.value)}
+                            >
+                              <option value="">— Select action —</option>
+                              {(matched?.actions || []).map((act, i) => (
+                                <option key={i} value={act}>{act}</option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+                        {off.offence && matched && (
+                          <div className="text-[11px] text-gray-600">
+                            {off.occurrence} • <span className="font-semibold">{matched.range}</span>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-gray-800 mb-1.5">Date raised</label>
+                <input
+                  type="date"
+                  className="w-48 border border-gray-300 rounded-md p-2 text-xs"
+                  value={escalateDateRaised}
+                  onChange={(e) => setEscalateDateRaised(e.target.value)}
+                />
+              </div>
+
+              <p className="text-xs text-gray-500">
+                This creates a formal case status <span className="font-semibold">WITH_HR</span> linked to {escalatingRecord.refCode || 'CN-2001'}, and marks the counselling as Escalated.
+              </p>
+            </div>
+
+            <div className="p-5 border-t border-gray-100 flex justify-end gap-3 bg-gray-50 rounded-b-lg">
+              <button
+                type="button"
+                onClick={() => setEscalatingRecord(null)}
+                className="px-4 py-2 text-xs font-semibold text-gray-600 hover:text-gray-800 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmEscalate}
+                disabled={isEscalating}
+                className="px-5 py-2 rounded-md text-xs font-semibold text-white bg-[#0f172a] hover:bg-gray-800 flex items-center gap-2 disabled:opacity-50 cursor-pointer"
+              >
+                {isEscalating ? <Loader2 size={14} className="animate-spin" /> : null}
+                Escalate to case
               </button>
             </div>
           </div>
@@ -344,7 +778,7 @@ export default function Counselling() {
                 <X size={20} strokeWidth={2.5} />
               </button>
             </div>
-            
+
             <div className="p-6 space-y-4">
               <div className="grid grid-cols-2 gap-4 border-b border-gray-100 pb-4">
                 <div>
@@ -356,7 +790,7 @@ export default function Counselling() {
                   <div className="text-sm font-medium text-gray-800 mt-1">{new Date(viewingRecord.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}</div>
                 </div>
               </div>
-              
+
               <div>
                 <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wide">Issue / Concern</span>
                 <div className="text-sm font-medium text-[#0f172a] mt-1">{viewingRecord.issue}</div>
@@ -371,19 +805,18 @@ export default function Counselling() {
 
               <div>
                 <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wide mb-2 block">Outcome</span>
-                <span className={`px-2.5 py-1 rounded-md text-[11px] font-bold shadow-sm border w-fit ${
-                  viewingRecord.outcome === 'Resolved' ? 'bg-green-50 text-green-700 border-green-200' :
+                <span className={`px-2.5 py-1 rounded-md text-[11px] font-bold shadow-sm border w-fit ${viewingRecord.outcome === 'Resolved' ? 'bg-green-50 text-green-700 border-green-200' :
                   viewingRecord.outcome === 'Verbal admonishment' ? 'bg-yellow-50 text-yellow-700 border-yellow-200' :
-                  viewingRecord.outcome === 'Referred to EAP' ? 'bg-blue-50 text-blue-700 border-blue-200' :
-                  'bg-gray-100 text-gray-700 border-gray-200'
-                }`}>
+                    viewingRecord.outcome === 'Referred to EAP' ? 'bg-blue-50 text-blue-700 border-blue-200' :
+                      'bg-gray-100 text-gray-700 border-gray-200'
+                  }`}>
                   {viewingRecord.outcome}
                 </span>
               </div>
             </div>
 
             <div className="p-5 border-t border-gray-100 flex justify-end bg-gray-50 rounded-b-lg">
-              <button 
+              <button
                 onClick={() => setViewingRecord(null)}
                 className="px-5 py-2 rounded-md text-sm font-semibold text-white bg-[#0f172a] hover:bg-gray-800 shadow-sm transition-colors"
               >

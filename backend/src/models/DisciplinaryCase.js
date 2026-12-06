@@ -35,6 +35,15 @@ const disciplinaryCaseSchema = new mongoose.Schema({
     ref: 'User',
     required: true // The manager who raised it
   },
+  escalatedFromCounsellingId: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'Counselling',
+    default: null
+  },
+  escalatedFromCounsellingRef: {
+    type: String,
+    default: ''
+  },
   offences: [offenceSchema],
   dateRaised: {
     type: Date,

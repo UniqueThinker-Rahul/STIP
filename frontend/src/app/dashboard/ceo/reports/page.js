@@ -226,13 +226,69 @@ const extractConclusionComment = (app, hasParsedComments) => {
   return typeof fallback === 'string' && fallback.trim() ? fallback.trim() : '—';
 };
 
-const buildManagerCommentsRecords = (allUsers, quarterAppraisals) => {
+const resolveEmployeeManagerName = (u, app, allUsers = []) => {
+  const appMgrName = `${app?.managerId?.personalDetails?.firstName || ''} ${app?.managerId?.personalDetails?.lastName || ''}`.trim();
+  if (appMgrName) return appMgrName;
+
+  const repTo = u?.employmentDetails?.reportingTo;
+  if (repTo) {
+    if (typeof repTo === 'object' && repTo.personalDetails) {
+      const full = `${repTo.personalDetails.firstName || ''} ${repTo.personalDetails.lastName || ''}`.trim();
+      if (full) return full;
+    }
+    const foundMgr = allUsers.find((s) => String(s._id) === String(repTo?._id || repTo));
+    if (foundMgr) {
+      const full = `${foundMgr.personalDetails?.firstName || ''} ${foundMgr.personalDetails?.lastName || ''}`.trim();
+      if (full) return full;
+    }
+  }
+
+  if (u?.employmentDetails?.rawManagerName) {
+    return String(u.employmentDetails.rawManagerName).trim();
+  }
+
+  return 'Unassigned';
+};
+
+const getNumericRatingValue = (app) => {
+  if (!app) return null;
+  const rawScore =
+    app?.calculatedResults?.finalIprfScore ??
+    app?.finalIprfScore ??
+    app?.iprfScore ??
+    app?.score ??
+    null;
+
+  if (rawScore !== null && rawScore !== undefined && rawScore !== '' && !Number.isNaN(Number(rawScore))) {
+    return Number(rawScore);
+  }
+
+  const ratingStr = String(
+    app?.calculatedResults?.ratingCode ||
+    app?.calculatedResults?.rating ||
+    app?.overallRating ||
+    app?.rating ||
+    ''
+  ).toUpperCase();
+
+  if (ratingStr.includes('LS') || ratingStr.includes('LESS THAN SATISFACTORY')) return 0.0;
+  if (ratingStr.includes('NI') || ratingStr.includes('NEEDS IMPROVEMENT')) return 0.7;
+  if (ratingStr.includes('EP') || ratingStr.includes('EXCEEDS')) return 1.3;
+  if (ratingStr === 'E' || ratingStr.includes('EFFECTIVE')) return 1.0;
+
+  return null;
+};
+
+const buildManagerCommentsRecords = (allUsers, relevantAppraisals, filterOptions = {}) => {
+  const { selectedManager = '', onlyBelowOne = true } = filterOptions;
   const activeEmployees = allUsers.filter(
     (u) => u.employmentDetails?.isActive && u.security?.role !== 'CEO'
   );
 
-  return activeEmployees.map((u, idx) => {
-    const app = quarterAppraisals.find(
+  const filteredRecords = [];
+
+  activeEmployees.forEach((u) => {
+    const app = relevantAppraisals.find(
       (a) => String(a.employeeId?._id || a.employeeId) === String(u._id)
     );
 
@@ -242,11 +298,18 @@ const buildManagerCommentsRecords = (allUsers, quarterAppraisals) => {
       'Unknown Employee';
     const jobTitle = u.employmentDetails?.jobTitle || 'N/A';
     const deptOrCompany = u.employmentDetails?.department || u.companyCode || 'FSM';
-    const mgrName =
-      `${app?.managerId?.personalDetails?.firstName || ''} ${app?.managerId?.personalDetails?.lastName || ''}`.trim() ||
-      'Unassigned';
-    const commentDate = app ? formatCommentDate(app) : '—';
+    const mgrName = resolveEmployeeManagerName(u, app, allUsers);
 
+    if (selectedManager && mgrName !== selectedManager) {
+      return;
+    }
+
+    const numericRating = getNumericRatingValue(app);
+    if (onlyBelowOne && (numericRating === null || numericRating >= 1)) {
+      return;
+    }
+
+    const commentDate = app ? formatCommentDate(app) : '—';
     const parsedFromNarrative = app ? parseComments(app.narrative?.generalComments) : {};
     const hasParsedComments = Object.keys(parsedFromNarrative).length > 0;
 
@@ -259,19 +322,22 @@ const buildManagerCommentsRecords = (allUsers, quarterAppraisals) => {
 
     const conclusionComment = app ? extractConclusionComment(app, hasParsedComments) : '—';
 
-    return {
-      serialNo: idx + 1,
+    filteredRecords.push({
+      serialNo: filteredRecords.length + 1,
       employeeId: empId,
       employeeName: empName,
       jobTitle,
       departmentCompany: deptOrCompany,
       managerName: mgrName,
+      ratingScore: numericRating !== null ? numericRating.toFixed(2) : '—',
       commentDate,
       criterionComments,
       conclusionComment,
       hasAppraisal: Boolean(app)
-    };
+    });
   });
+
+  return filteredRecords;
 };
 
 const generateStyledExcelXml = (title, columns, rows) => {
@@ -365,8 +431,8 @@ const generateStyledExcelXml = (title, columns, rows) => {
             ? 'OddRowCenter'
             : 'EvenRowCenter'
           : isOdd
-          ? 'OddRow'
-          : 'EvenRow';
+            ? 'OddRow'
+            : 'EvenRow';
       xml += `    <Cell ss:StyleID="${cellStyle}"><Data ss:Type="${isNum ? 'Number' : 'String'}">${sanitize(
         cell
       )}</Data></Cell>\n`;
@@ -428,6 +494,13 @@ export default function CEOReports() {
   const [selectedPerformanceYear, setSelectedPerformanceYear] = useState('');
   const [selectedPerformanceQuarter, setSelectedPerformanceQuarter] = useState('ALL');
   const [activeQuarterData, setActiveQuarterData] = useState(null);
+
+  // Line Manager Comments & Criteria Breakdown filter states
+  const [lineManagers, setLineManagers] = useState([]);
+  const [selectedLineManager, setSelectedLineManager] = useState('');
+  const [annualYearInput, setAnnualYearInput] = useState('');
+  const [checkedAnnualYear, setCheckedAnnualYear] = useState('');
+  const [annualYearStatus, setAnnualYearStatus] = useState('');
 
   const [loading, setLoading] = useState(true);
   const [exportingState, setExportingState] = useState({ key: null, format: null });
@@ -758,13 +831,17 @@ export default function CEOReports() {
     const initData = async () => {
       try {
         setLoading(true);
-        const [qRes, scRes] = await Promise.all([
+        const [qRes, scRes, usersRes, appRes] = await Promise.all([
           api.get('/quarters').catch(() => ({ data: { data: [] } })),
-          api.get('/scorecards').catch(() => api.get('/kpa/scorecard').catch(() => ({ data: { data: [] } })))
+          api.get('/scorecards').catch(() => api.get('/kpa/scorecard').catch(() => ({ data: { data: [] } }))),
+          api.get('/users').catch(() => ({ data: { data: [] } })),
+          api.get('/appraisals').catch(() => ({ data: { data: [] } }))
         ]);
 
         const fetchedQuarters = qRes.data?.data || [];
         const fetchedScorecards = scRes.data?.data || [];
+        const allUsers = usersRes.data?.data || [];
+        const allAppraisals = appRes.data?.data || [];
 
         setQuarters(fetchedQuarters);
         setScorecards(fetchedScorecards);
@@ -777,6 +854,19 @@ export default function CEOReports() {
             return prev;
           });
         }
+
+        const mgrSet = new Set();
+        allUsers.forEach((u) => {
+          if (!u.employmentDetails?.isActive || u.security?.role === 'CEO') return;
+          const matchingApp = allAppraisals.find(
+            (a) => String(a.employeeId?._id || a.employeeId) === String(u._id)
+          );
+          const mgrName = resolveEmployeeManagerName(u, matchingApp, allUsers);
+          if (mgrName && mgrName !== 'Unassigned') {
+            mgrSet.add(mgrName);
+          }
+        });
+        setLineManagers(Array.from(mgrSet).sort());
       } catch (err) {
         console.error("Failed to initialize CEO report filters", err);
       } finally {
@@ -793,19 +883,50 @@ export default function CEOReports() {
     }
   }, [selectedQuarterId, quarters]);
 
+  const handleCheckAnnualYear = () => {
+    const trimmed = String(annualYearInput || '').trim();
+    if (!/^\d{4}$/.test(trimmed)) {
+      setCheckedAnnualYear('');
+      setAnnualYearStatus('Enter a valid 4-digit year');
+      return;
+    }
+    setCheckedAnnualYear(trimmed);
+    setAnnualYearStatus(`Annual year ${trimmed} verified`);
+  };
+
+  const getFilteredCommentsAppraisals = (allAppraisals, allQuarters) => {
+    if (checkedAnnualYear) {
+      const yearQuarterIds = (allQuarters || [])
+        .filter((q) => String(q?.year) === String(checkedAnnualYear))
+        .map((q) => String(q._id));
+
+      return allAppraisals.filter((app) => {
+        const appYear = app?.reviewYear || app?.appraisalQuarter?.year || app?.period?.year;
+        if (appYear && String(appYear) === String(checkedAnnualYear)) return true;
+        const qId = String(app?.appraisalQuarter?._id || app?.appraisalQuarter || '');
+        return qId && yearQuarterIds.includes(qId);
+      });
+    }
+
+    return allAppraisals.filter(
+      (app) => (app.appraisalQuarter?._id || app.appraisalQuarter) === selectedQuarterId
+    );
+  };
+
   const handleOpenCommentsViewer = async () => {
-    if (!selectedQuarterId) {
+    if (!selectedQuarterId && !checkedAnnualYear) {
       return setModal({
         show: true,
         icon: '⚠️',
         title: 'Action Required',
-        detail: 'Please select a tracking quarter first.'
+        detail: 'Please select a tracking quarter or check an annual year first.'
       });
     }
 
-    const qLabel = activeQuarterData
-      ? `${activeQuarterData.name} (${activeQuarterData.year})`
-      : 'Selected Quarter';
+    const qObj = quarters.find((q) => q._id === selectedQuarterId) || activeQuarterData;
+    const qLabel = checkedAnnualYear
+      ? `Annual ${checkedAnnualYear}`
+      : qObj ? `${qObj.name} (${qObj.year})` : 'Selected Quarter';
 
     setCommentsViewer({
       open: true,
@@ -816,18 +937,21 @@ export default function CEOReports() {
     });
 
     try {
-      const [appRes, usersRes] = await Promise.all([
+      const [appRes, usersRes, qRes] = await Promise.all([
         api.get('/appraisals').catch(() => ({ data: { data: [] } })),
-        api.get('/users').catch(() => ({ data: { data: [] } }))
+        api.get('/users').catch(() => ({ data: { data: [] } })),
+        api.get('/quarters').catch(() => ({ data: { data: quarters } }))
       ]);
 
       const allAppraisals = appRes.data?.data || [];
       const allUsers = usersRes.data?.data || [];
-      const quarterAppraisals = allAppraisals.filter(
-        (app) => (app.appraisalQuarter?._id || app.appraisalQuarter) === selectedQuarterId
-      );
+      const allQuarters = qRes.data?.data || quarters || [];
+      const relevantAppraisals = getFilteredCommentsAppraisals(allAppraisals, allQuarters);
 
-      const records = buildManagerCommentsRecords(allUsers, quarterAppraisals);
+      const records = buildManagerCommentsRecords(allUsers, relevantAppraisals, {
+        selectedManager: selectedLineManager,
+        onlyBelowOne: true
+      });
       const firstKey = records.length > 0 ? `${records[0].serialNo}_${records[0].employeeId}` : '';
 
       setCommentsViewer({
@@ -844,18 +968,26 @@ export default function CEOReports() {
         show: true,
         icon: '❌',
         title: 'Load Failed',
-        detail: 'Unable to fetch line manager comments for the selected quarter.'
+        detail: 'Unable to fetch line manager comments for the selected filter.'
       });
     }
   };
 
   const handleDownload = async (reportType, format) => {
-    if (!selectedQuarterId && reportType !== 'performance' && reportType !== 'quarterly_performance') {
+    if (!selectedQuarterId && reportType !== 'performance' && reportType !== 'quarterly_performance' && reportType !== 'manager_comments') {
       return setModal({
         show: true,
         icon: '⚠️',
         title: 'Action Required',
         detail: 'Please select a tracking quarter first.'
+      });
+    }
+    if (reportType === 'manager_comments' && !selectedQuarterId && !checkedAnnualYear) {
+      return setModal({
+        show: true,
+        icon: '⚠️',
+        title: 'Action Required',
+        detail: 'Please select a tracking quarter or check an annual year first.'
       });
     }
 
@@ -1277,9 +1409,13 @@ export default function CEOReports() {
         }
       }
 
-      // 9. Line Manager Comments & Criteria Breakdown Report
+      // 9. Line Manager Comments & Criteria Breakdown Report (Below 1 Rating + Line Manager Filter + Annual Year Filter)
       if (reportType === 'manager_comments') {
-        title = `Line Manager Comments & Criteria Breakdown — ${currentQuarter?.name || ''}`;
+        const periodLabel = checkedAnnualYear
+          ? `Annual ${checkedAnnualYear}`
+          : (currentQuarter?.name || '');
+        const mgrSuffix = selectedLineManager ? ` — ${selectedLineManager}` : '';
+        title = `Line Manager Comments & Criteria Breakdown (Below 1) — ${periodLabel}${mgrSuffix}`;
         columns = [
           'S.No.',
           'Employee ID',
@@ -1297,7 +1433,11 @@ export default function CEOReports() {
           'Conclusion Comment'
         ];
 
-        const commentRecords = buildManagerCommentsRecords(allUsers, quarterAppraisals);
+        const filteredAppraisals = getFilteredCommentsAppraisals(allAppraisals, freshQuartersList);
+        const commentRecords = buildManagerCommentsRecords(allUsers, filteredAppraisals, {
+          selectedManager: selectedLineManager,
+          onlyBelowOne: true
+        });
         rows = commentRecords.map((rec) => [
           rec.serialNo,
           rec.employeeId,
@@ -1323,7 +1463,9 @@ export default function CEOReports() {
           title: 'No Data Available',
           detail: reportType === 'performance'
             ? `No employee appraisal records found with rating level (${RATING_DEFINITIONS[selectedPerformanceFilter]?.fullLabel || 'selected rating'}) for the year ${activePerformanceYear} (${selectedPerformanceQuarter}).`
-            : 'No records were found for the selected quarter.'
+            : reportType === 'manager_comments'
+              ? 'No employees with rating below 1 match the selected filter.'
+              : 'No records were found for the selected quarter.'
         });
       }
 
@@ -1333,7 +1475,7 @@ export default function CEOReports() {
           // Export styled Excel spreadsheet with professional coloring (Navy #0D2B55 header, alternating rows, borders)
           const xmlContent = generateStyledExcelXml(title, columns, rows);
           const blob = new Blob([xmlContent], { type: 'application/vnd.ms-excel;charset=utf-8;' });
-          const url = URL.createObjectURL(blob);
+          const url = window.URL.createObjectURL(blob);
           const link = document.createElement('a');
           link.href = url;
           link.setAttribute('download', `${title.replace(/[\s—]+/g, '_')}.xls`);
@@ -1352,7 +1494,7 @@ export default function CEOReports() {
           });
 
           const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-          const url = URL.createObjectURL(blob);
+          const url = window.URL.createObjectURL(blob);
           const link = document.createElement('a');
           link.href = url;
           link.setAttribute('download', `${title.replace(/[\s—]+/g, '_')}.csv`);
@@ -1373,7 +1515,11 @@ export default function CEOReports() {
         doc.text(`Generated on: ${new Date().toLocaleString()} | Executive CEO Copy`, 14, 22);
 
         if (reportType === 'manager_comments') {
-          const commentRecords = buildManagerCommentsRecords(allUsers, quarterAppraisals);
+          const filteredAppraisals = getFilteredCommentsAppraisals(allAppraisals, freshQuartersList);
+          const commentRecords = buildManagerCommentsRecords(allUsers, filteredAppraisals, {
+            selectedManager: selectedLineManager,
+            onlyBelowOne: true
+          });
           const pdfColumns = [
             'S.No.',
             'Employee ID',
@@ -1852,6 +1998,57 @@ export default function CEOReports() {
             <div className="text-xs text-slate-500 leading-relaxed mb-4">
               Comment date, all 6 criteria comments (Delivered Expected Results, Demonstrated Initiative, Demonstrated Safe Working, Job Competence, Dependability, Adaptability), and conclusion comment per employee.
             </div>
+
+            <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-3 mb-4">
+              <div>
+                <label className="text-[11px] font-bold text-slate-700 block uppercase tracking-wider mb-1">
+                  Filter by Line Manager:
+                </label>
+                <select
+                  value={selectedLineManager}
+                  onChange={(e) => setSelectedLineManager(e.target.value)}
+                  className="w-full p-2 border border-slate-300 rounded-lg text-xs font-semibold text-slate-800 bg-white focus:ring-2 focus:ring-blue-500 outline-none"
+                >
+                  <option value="">-- All Line Managers --</option>
+                  {lineManagers.map((mgr) => (
+                    <option key={mgr} value={mgr}>{mgr}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="text-[11px] font-bold text-slate-700 block uppercase tracking-wider mb-1">
+                  Annual Report Year:
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    type="number"
+                    placeholder="e.g. 2026"
+                    value={annualYearInput}
+                    onChange={(e) => {
+                      setAnnualYearInput(e.target.value);
+                      if (annualYearStatus) setAnnualYearStatus('');
+                    }}
+                    className="flex-1 p-2 border border-slate-300 rounded-lg text-xs font-semibold text-slate-800 bg-white focus:ring-2 focus:ring-blue-500 outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleCheckAnnualYear}
+                    className="px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-[11px] font-bold transition-colors"
+                  >
+                    Check
+                  </button>
+                </div>
+                {annualYearStatus && (
+                  <p className="text-[10px] font-semibold text-slate-600 mt-1">{annualYearStatus}</p>
+                )}
+              </div>
+
+              <div className="text-[10px] font-semibold text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2.5 py-1.5">
+                Includes only employees with rating below 1 (&lt; 1.0)
+              </div>
+            </div>
+
             <button
               type="button"
               onClick={handleOpenCommentsViewer}
@@ -1912,7 +2109,7 @@ export default function CEOReports() {
                 </div>
               ) : commentsViewer.records.length === 0 ? (
                 <div className="py-12 text-center text-slate-500 text-sm">
-                  No employees or appraisal records available for this quarter.
+                  No employees with rating below 1 match the selected filter.
                 </div>
               ) : (
                 <>
@@ -1944,7 +2141,7 @@ export default function CEOReports() {
                         <div>
                           <span className="text-slate-400 font-semibold block">Employee</span>
                           <span className="font-bold text-slate-900 whitespace-pre-line block">
-                            {activeCommentRecord.employeeNameWithAllComments}
+                            [{activeCommentRecord.employeeId}] {activeCommentRecord.employeeName}
                           </span>
                         </div>
                         <div>

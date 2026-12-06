@@ -1215,12 +1215,179 @@ exports.getMyCounsellings = async (req, res) => {
 
     const records = await Counselling.find({ raisedBy: userId })
       .populate('employeeId', 'personalDetails employmentDetails')
-      .sort({ date: -1 });
+      .sort({ date: -1 })
+      .lean();
 
-    res.status(200).json({ success: true, data: records });
+    const escalatedCases = await DisciplinaryCase.find({
+      escalatedFromCounsellingId: { $in: records.map(r => r._id) }
+    }).select('_id escalatedFromCounsellingId').lean();
+
+    const caseByCounsellingId = new Map(
+      escalatedCases.map(c => [String(c.escalatedFromCounsellingId), `DC-${c._id.toString().slice(-4).toUpperCase()}`])
+    );
+
+    const formatted = records.map((rec, idx) => {
+      const idStr = String(rec._id);
+      const linkedCaseCode = rec.escalatedCaseId || caseByCounsellingId.get(idStr) || '';
+      return {
+        ...rec,
+        refCode: rec.refCode || `CN-${2001 + idx}`,
+        isEscalated: Boolean(rec.isEscalated || linkedCaseCode),
+        escalatedCaseId: linkedCaseCode
+      };
+    });
+
+    res.status(200).json({ success: true, data: formatted });
   } catch (error) {
     console.error("Error fetching counselling records:", error);
     res.status(500).json({ success: false, message: 'Server error fetching counselling.' });
+  }
+};
+
+// 3. Update a counselling record
+exports.updateCounselling = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { issue, discussed, outcome, date } = req.body;
+    const userId = req.user._id || req.user.id;
+
+    const updated = await Counselling.findOneAndUpdate(
+      { _id: id, raisedBy: userId },
+      {
+        ...(issue !== undefined ? { issue } : {}),
+        ...(discussed !== undefined ? { discussed } : {}),
+        ...(outcome !== undefined ? { outcome } : {}),
+        ...(date !== undefined ? { date } : {})
+      },
+      { new: true }
+    );
+
+    if (!updated) {
+      return res.status(404).json({ success: false, message: 'Counselling record not found or unauthorized.' });
+    }
+
+    res.status(200).json({ success: true, data: updated });
+  } catch (error) {
+    console.error("Error updating counselling:", error);
+    res.status(500).json({ success: false, message: 'Server error updating counselling.' });
+  }
+};
+
+// 4. Delete a counselling record
+exports.deleteCounselling = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const userId = req.user._id || req.user.id;
+
+    const deleted = await Counselling.findOneAndDelete({ _id: id, raisedBy: userId });
+    if (!deleted) {
+      return res.status(404).json({ success: false, message: 'Counselling record not found or unauthorized.' });
+    }
+
+    res.status(200).json({ success: true, message: 'Counselling record deleted.' });
+  } catch (error) {
+    console.error("Error deleting counselling:", error);
+    res.status(500).json({ success: false, message: 'Server error deleting counselling.' });
+  }
+};
+
+// 5. Escalate a counselling record into a formal disciplinary case (WITH_HR in HR Queue)
+exports.escalateCounsellingToCase = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { offences = [], dateRaised, statement } = req.body;
+    const userId = req.user._id || req.user.id;
+
+    const counsellingRecord = await Counselling.findOne({ _id: id, raisedBy: userId });
+    if (!counsellingRecord) {
+      return res.status(404).json({ success: false, message: 'Counselling record not found or unauthorized.' });
+    }
+
+    const effectiveDate = dateRaised || new Date();
+    const qualifyingCases = await getQualifyingEmployeeCases(counsellingRecord.employeeId, effectiveDate);
+    if (qualifyingCases.length >= MAX_CASES_PER_EMPLOYEE) {
+      return res.status(400).json({
+        success: false,
+        message: 'A 4th disciplinary case cannot be created for this employee within the 6-month window.'
+      });
+    }
+
+    const offencesCatalog = await Offence.find({}).lean();
+    const enrichedOffences = Array.isArray(offences)
+      ? offences.map(offItem => {
+        const targetNorm = normalizeOffenceText(offItem?.offence);
+        const priorSameCount = qualifyingCases.filter(c =>
+          Array.isArray(c.offences) &&
+          c.offences.some(o => normalizeOffenceText(o?.offence) === targetNorm)
+        ).length;
+        const occurrenceNumber = Math.min(priorSameCount + 1, 3);
+        const occurrenceLabel = getOccurrenceLabel(occurrenceNumber);
+
+        const matchedDoc = offencesCatalog.find(d => normalizeOffenceText(d.offence) === targetNorm);
+        const { recommendedActions } = resolveOffenceRecommendation(matchedDoc, occurrenceNumber);
+        const chosenAction =
+          offItem?.action && (recommendedActions.length === 0 || recommendedActions.includes(offItem.action))
+            ? offItem.action
+            : (recommendedActions[0] || offItem?.action || '');
+
+        return {
+          offence: offItem?.offence || '',
+          action: chosenAction,
+          occurrence: occurrenceLabel
+        };
+      })
+      : [];
+
+    const cnRef = counsellingRecord.refCode || `CN-${String(counsellingRecord._id).slice(-4).toUpperCase()}`;
+    const carriedNotes = [
+      counsellingRecord.issue ? `Counselling Issue: ${counsellingRecord.issue}` : '',
+      counsellingRecord.discussed ? `Discussion Notes: ${counsellingRecord.discussed}` : '',
+      statement ? String(statement).trim() : ''
+    ].filter(Boolean).join('\n\n');
+
+    const auditEntry = buildAuditEntry(
+      req,
+      `Escalated counselling ${cnRef} to formal disciplinary case`,
+      `Submitted to HR (${enrichedOffences.length} offence(s))`,
+      new Date(),
+      'Line Manager'
+    );
+
+    const newCase = new DisciplinaryCase({
+      employeeId: counsellingRecord.employeeId,
+      raisedBy: req.user.id || userId,
+      escalatedFromCounsellingId: counsellingRecord._id,
+      escalatedFromCounsellingRef: cnRef,
+      offences: enrichedOffences,
+      dateRaised: effectiveDate,
+      statement: carriedNotes || counsellingRecord.issue || 'Escalated from counselling.',
+      isSerious: false,
+      status: 'SUBMITTED_TO_HR',
+      hrWorkflowStatus: 'WITH_HR',
+      auditTrail: [auditEntry],
+      attachedFiles: []
+    });
+
+    await newCase.save();
+
+    const caseCode = `DC-${newCase._id.toString().slice(-4).toUpperCase()}`;
+    await Counselling.findByIdAndUpdate(id, {
+      isEscalated: true,
+      escalatedCaseId: caseCode,
+      escalatedCaseObjectId: newCase._id
+    });
+
+    res.status(201).json({
+      success: true,
+      data: {
+        case: newCase,
+        caseCode,
+        counsellingId: counsellingRecord._id
+      }
+    });
+  } catch (error) {
+    console.error("Error escalating counselling to case:", error);
+    res.status(500).json({ success: false, message: 'Server error escalating counselling to a formal case.' });
   }
 };
 

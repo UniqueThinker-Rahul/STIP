@@ -30,6 +30,9 @@ const {
   recordCeoDecision,
   createCounselling,
   getMyCounsellings,
+  updateCounselling,
+  deleteCounselling,
+  escalateCounsellingToCase,
   getAllCounsellings,
   getAllCasesForIctAdmin,
   deleteCaseByIctAdmin
@@ -61,6 +64,9 @@ const upload = multer({ storage: storage });
 // MOVED TO TOP: Prevent collision with the /:id dynamic routes below
 router.post('/counselling', authGuard, createCounselling);
 router.get('/counselling', authGuard, getMyCounsellings);
+router.put('/counselling/:id', authGuard, updateCounselling);
+router.delete('/counselling/:id', authGuard, deleteCounselling);
+router.post('/counselling/:id/escalate', authGuard, escalateCounsellingToCase);
 // Add this HR endpoint
 router.get('/hr/counselling', authGuard, getAllCounsellings);
 
