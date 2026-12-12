@@ -18,7 +18,13 @@ export default function DashboardLayout({ children }) {
       router.push('/'); // Protect the dashboard from logged-out users
       return;
     }
-    setUser(JSON.parse(userCookie));
+    try {
+      setUser(JSON.parse(userCookie));
+    } catch {
+      Cookies.remove('stip_user');
+      Cookies.remove('stip_token');
+      router.push('/');
+    }
   }, [router]);
 
   if (!user) return null; // Show nothing while checking security

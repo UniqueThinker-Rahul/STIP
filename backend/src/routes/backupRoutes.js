@@ -5,7 +5,20 @@ const mongoose = require('mongoose');
 const multer = require('multer');
 
 // Configure Multer for processing uploaded backup ZIP files in memory
-const upload = multer({ storage: multer.memoryStorage() });
+const upload = multer({
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: 50 * 1024 * 1024, // 50 MB max ZIP backup
+    files: 1
+  },
+  fileFilter: function (req, file, cb) {
+    const isZipExt = (file.originalname || '').toLowerCase().endsWith('.zip');
+    if (!isZipExt) {
+      return cb(new Error('Only .zip backup files are allowed.'));
+    }
+    cb(null, true);
+  }
+});
 
 const AppConfig = require('../models/AppConfig');
 const { authGuard, roleGuard } = require('../middleware/auth');

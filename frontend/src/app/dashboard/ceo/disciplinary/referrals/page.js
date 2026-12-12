@@ -1,8 +1,9 @@
 "use client";
 
-import React, { useState, useEffect } from 'react';
-import { Info, X, Briefcase, History } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { X, Loader2 } from 'lucide-react';
 import api from '../../../../../lib/api'; // Adjust path based on your folder structure
+import EvidenceGallery, { EvidenceSourceFilter } from '../../../../../components/EvidenceGallery';
 
 const ACTIONS = {
   A: "Admonishment (verbal warning)",
@@ -12,6 +13,144 @@ const ACTIONS = {
   S20: "20-day suspension (unpaid)",
   D: "Dismissal"
 };
+
+const extractActionCode = (rawAction = '') => {
+  const trimmed = String(rawAction || '').trim();
+  if (!trimmed) return '';
+  const match = trimmed.match(/^(S20|S10|S3|A|R|D)\b/i);
+  if (match) return match[1].toUpperCase();
+  const lower = trimmed.toLowerCase();
+  if (lower.includes('admonishment') || lower.includes('verbal')) return 'A';
+  if (lower.includes('written')) return 'R';
+  if (lower.includes('3-day')) return 'S3';
+  if (lower.includes('10-day')) return 'S10';
+  if (lower.includes('20-day')) return 'S20';
+  if (lower.includes('dismissal')) return 'D';
+  return trimmed;
+};
+
+const extractActionLabel = (rawAction = '') => {
+  const trimmed = String(rawAction || '').trim();
+  if (!trimmed) return '';
+  const code = extractActionCode(trimmed);
+  const splitMatch = trimmed.match(/^(?:S20|S10|S3|A|R|D)\s*[—-]\s*(.+)$/i);
+  if (splitMatch) return splitMatch[1].trim();
+  if (ACTIONS[trimmed.toUpperCase()]) return ACTIONS[trimmed.toUpperCase()];
+  if (ACTIONS[code] && trimmed.toUpperCase() === code) return ACTIONS[code];
+  return trimmed.replace(/^\[.*?\]\s*/, '');
+};
+
+const getActionPillClass = (code = '') => {
+  const upper = String(code || '').toUpperCase();
+  if (upper === 'A') return 'bg-[#E0E7FF] text-[#4338CA]';
+  if (upper === 'R') return 'bg-[#FEF3C7] text-[#B45309]';
+  if (upper === 'S3' || upper === 'S10') return 'bg-[#FFEDD5] text-[#C2410C]';
+  if (upper === 'S20' || upper === 'D') return 'bg-[#FEE2E2] text-[#B91C1C]';
+  return 'bg-slate-100 text-slate-700';
+};
+
+const normalizeOffenceText = (str = '') =>
+  String(str || '').replace(/^\d+\.\s*/, '').trim().toLowerCase();
+
+const getRangeCodesForCase = (caseItem, dbOffences = []) => {
+  const off = caseItem?.offences?.[0] || {};
+  if (off.rangeMin && off.rangeMax) {
+    return off.rangeMin === off.rangeMax ? [off.rangeMin] : [off.rangeMin, off.rangeMax];
+  }
+  const targetNorm = normalizeOffenceText(off.offence || '');
+  if (!targetNorm || !Array.isArray(dbOffences) || dbOffences.length === 0) return [];
+
+  const matched = dbOffences.find((item) => {
+    const itemNorm = normalizeOffenceText(item?.offence || '');
+    return itemNorm && (itemNorm === targetNorm || targetNorm.includes(itemNorm) || itemNorm.includes(targetNorm));
+  });
+  if (!matched) return [];
+
+  const occ = String(off.occurrence || '').toLowerCase();
+  let rangeStr = matched.first || '';
+  if (occ.includes('2nd') || occ.includes('second')) rangeStr = matched.second || rangeStr;
+  else if (occ.includes('3rd') || occ.includes('third')) rangeStr = matched.third || rangeStr;
+
+  const parts = String(rangeStr || '')
+    .split(/->|→|-/)
+    .map((s) => extractActionCode(s))
+    .filter(Boolean);
+  if (parts.length === 2 && parts[0] === parts[1]) return [parts[0]];
+  return parts;
+};
+
+const formatOccurrenceShort = (occurrence = '') => {
+  const trimmed = String(occurrence || '').trim();
+  if (!trimmed) return '1st';
+  return trimmed.replace(/\s*occurrence/i, '').trim() || trimmed;
+};
+
+function TooltipBadge({ text }) {
+  const [coords, setCoords] = useState(null);
+  const btnRef = useRef(null);
+
+  const handleMouseEnter = () => {
+    if (!btnRef.current) return;
+    const rect = btnRef.current.getBoundingClientRect();
+    const tooltipWidth = 260;
+    const margin = 12;
+
+    let left = rect.left - 10;
+    if (left + tooltipWidth > window.innerWidth - margin) {
+      left = rect.right - tooltipWidth + 10;
+    }
+    if (left < margin) left = margin;
+
+    const arrowLeft = Math.max(
+      10,
+      Math.min(tooltipWidth - 18, rect.left + rect.width / 2 - left - 4)
+    );
+
+    setCoords({
+      top: rect.bottom + 8,
+      left,
+      arrowLeft,
+      width: tooltipWidth
+    });
+  };
+
+  return (
+    <span
+      className="relative inline-flex items-center"
+      onMouseEnter={handleMouseEnter}
+      onMouseLeave={() => setCoords(null)}
+    >
+      <button
+        ref={btnRef}
+        type="button"
+        tabIndex={-1}
+        aria-label="Info"
+        onFocus={handleMouseEnter}
+        onBlur={() => setCoords(null)}
+        className="w-4 h-4 rounded-full bg-[#0D2B55] text-[#E7C96A] text-[10px] font-serif font-bold italic inline-flex items-center justify-center cursor-help shrink-0 shadow-xs hover:brightness-125 transition-all select-none"
+      >
+        i
+      </button>
+      {coords && (
+        <span
+          className="fixed z-[99999] pointer-events-none px-3.5 py-2.5 bg-[#0D2B55] text-white text-[12px] leading-snug font-normal rounded-xl shadow-xl border border-[#1e3a5f]/50 whitespace-normal text-left"
+          style={{
+            top: coords.top,
+            left: coords.left,
+            width: `${coords.width}px`,
+            filter: 'drop-shadow(0 8px 18px rgba(0,0,0,0.28))'
+          }}
+        >
+          <span
+            className="absolute -top-1 w-2.5 h-2.5 bg-[#0D2B55] rotate-45"
+            style={{ left: `${coords.arrowLeft}px` }}
+          />
+          <span className="relative z-10 block text-left font-normal">{text}</span>
+        </span>
+      )}
+    </span>
+  );
+}
 
 const getSmtAction = (caseItem) =>
   caseItem?.smtRecommendation?.action ||
@@ -76,6 +215,7 @@ const getRealTimeAuditTrail = (caseItem) => {
 export default function CEOReferrals() {
   const [loading, setLoading] = useState(true);
   const [cases, setCases] = useState([]);
+  const [dbOffences, setDbOffences] = useState([]);
   const [showInfo, setShowInfo] = useState(true);
 
   // Modal states
@@ -83,6 +223,7 @@ export default function CEOReferrals() {
   const [selectedCase, setSelectedCase] = useState(null);
   const [decisionData, setDecisionData] = useState({ action: '', note: '' });
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [evidenceSourceFilter, setEvidenceSourceFilter] = useState('ALL');
 
   useEffect(() => {
     fetchReferrals();
@@ -91,11 +232,15 @@ export default function CEOReferrals() {
   const fetchReferrals = async () => {
     try {
       setLoading(true);
-      // Fetch cases and filter for those explicitly with the CEO
-      const res = await api.get('/disciplinary/hr-queue');
-      const allCases = res.data?.data || [];
+      // Fetch cases and offences catalog dynamically from DB
+      const [queueRes, offencesRes] = await Promise.all([
+        api.get('/disciplinary/hr-queue'),
+        api.get('/offences').catch(() => ({ data: { data: [] } }))
+      ]);
+      const allCases = queueRes.data?.data || [];
       const ceoCases = allCases.filter(c => c.hrWorkflowStatus === 'WITH_CEO');
       setCases(ceoCases);
+      setDbOffences(Array.isArray(offencesRes.data?.data) ? offencesRes.data.data : []);
     } catch (error) {
       console.error("Failed to fetch CEO referrals:", error);
     } finally {
@@ -105,6 +250,7 @@ export default function CEOReferrals() {
 
   const openHistoryModal = (caseItem) => {
     setSelectedCase(caseItem);
+    setEvidenceSourceFilter('ALL');
     setActiveModal('history');
   };
 
@@ -142,137 +288,200 @@ export default function CEOReferrals() {
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[#FAF8F4]">
-        <div className="w-10 h-10 border-4 border-[#0f172a] border-t-transparent rounded-full animate-spin"></div>
+        <Loader2 className="w-8 h-8 animate-spin text-[#0D2B55]" />
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-[#FAF8F4] p-6 font-sans text-gray-800 pb-20">
+    <div className="min-h-screen bg-[#FAF8F4] p-6 sm:p-7 font-sans text-[#2D2A26] pb-24 relative">
 
       {/* Header */}
-      <div className="mb-6">
-        <h1 className="text-[22px] font-bold flex items-center gap-2 text-[#0f172a]">
-          Referrals — CEO Decision <Briefcase size={20} className="text-[#0f172a]" />
-        </h1>
-        <p className="text-[13px] text-gray-500 mt-1">Cases forwarded by HR, or recommended by the SMT</p>
+      <div className="mb-4">
+        <div className="flex items-center gap-2">
+          <h1 className="text-[22px] font-bold text-[#0D2B55] tracking-tight">
+            Referrals — CEO Decision
+          </h1>
+          <TooltipBadge text="Cases forwarded by HR or the SMT. You make the final decision, within the offence range." />
+        </div>
+        <p className="text-[12px] text-[#7C746C] mt-0.5 font-normal">
+          Cases forwarded by HR, or recommended by the SMT
+        </p>
       </div>
 
-      {/* Info Box */}
-      {showInfo ? (
-        <div className="bg-white border border-[#e2e8f0] rounded-lg p-5 mb-6 relative shadow-sm transition-all">
-          <div className="flex items-center justify-between mb-3">
-            <div className="flex items-center gap-3">
-              <div className="bg-blue-50 text-blue-600 rounded p-1"><Info size={16} /></div>
-              <h2 className="font-bold text-[#0f172a] text-sm">How Referrals works</h2>
-            </div>
-            <button onClick={() => setShowInfo(false)} className="text-sm text-gray-500 hover:text-gray-800 font-medium">Hide</button>
+      {/* Info Box (collapsed keeps header bar visible with Show button) */}
+      <div className="bg-[#FAF8F4] border border-[#E2DDD4] border-l-4 border-l-[#C9A84C] rounded-xl px-4 py-3 mb-5 shadow-2xs transition-all">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <span className="w-4 h-4 rounded-[4px] bg-[#3B82F6] text-white text-[10px] font-bold flex items-center justify-center">
+              i
+            </span>
+            <h2 className="font-bold text-[#0D2B55] text-[13px]">
+              How Referrals works
+            </h2>
+            <span className="bg-[#EDE9FE] text-[#6D28D9] text-[10px] px-2.5 py-0.5 rounded-full font-bold">
+              CEO
+            </span>
           </div>
-          <ul className="text-[13px] text-gray-600 space-y-2 list-disc pl-5 ml-1 leading-relaxed">
-            <li>Cases HR forwarded directly to the CEO, or that came up through the SMT with a recommendation.</li>
+          <button
+            type="button"
+            onClick={() => setShowInfo(!showInfo)}
+            className="text-[11px] text-[#927029] hover:text-[#0D2B55] font-semibold transition-colors cursor-pointer"
+          >
+            {showInfo ? 'Hide' : 'Show'}
+          </button>
+        </div>
+        {showInfo && (
+          <ul className="mt-2.5 text-[12px] text-[#5A524C] space-y-1.5 list-disc pl-5 leading-relaxed">
+            <li>Cases HR forwarded directly to you, or that came up through the SMT with a recommendation.</li>
             <li>Where the SMT has recommended an action, it is shown here — you may follow it or decide differently, within the offence range.</li>
-            <li>Click "View full case history" to see everything on the case prior: the counselling, the line manager's statement, the HR investigation, witness statements, uploaded evidence, any Jury of Peers finding, recommendations and the audit trail.</li>
+            <li>Click &ldquo;View full case history&rdquo; to see everything on the case prior: the counselling, the line manager&apos;s statement, the HR investigation, witness statements, uploaded evidence, any Jury of Peers finding, recommendations and the audit trail.</li>
             <li>The Table of Charges is in your menu — it lists every offence and its penalties (verbal warning, written warning, suspension or dismissal) by occurrence.</li>
             <li>Your decision is final and closes the case.</li>
           </ul>
-        </div>
-      ) : (
-        <div className="bg-white border border-[#e2e8f0] rounded-lg p-3 mb-6 flex items-center justify-between shadow-sm transition-all">
-          <div className="flex items-center gap-3">
-            <div className="bg-blue-50 text-blue-600 rounded p-1"><Info size={16} /></div>
-            <h2 className="font-bold text-[#0f172a] text-sm">How Referrals works</h2>
-          </div>
-          <button onClick={() => setShowInfo(true)} className="text-sm text-gray-500 hover:text-gray-800 font-medium">Show</button>
-        </div>
-      )}
+        )}
+      </div>
 
       {/* Case List */}
-      <div className="space-y-6">
+      <div className="space-y-4">
         {cases.length === 0 ? (
-          <div className="text-center p-10 bg-white border border-gray-200 rounded-lg text-gray-500 text-sm">
+          <div className="text-center p-10 bg-white border border-[#E2DDD4] rounded-xl text-[#7C746C] text-xs shadow-2xs">
             No cases currently requiring CEO decision.
           </div>
         ) : (
           cases.map((c) => {
-            const caseId = `DC-${c._id.slice(-4).toUpperCase()}`;
+            const caseId = c.caseId || `DC-${c._id.slice(-4).toUpperCase()}`;
+            const empName = `${c.employeeId?.personalDetails?.firstName || ''} ${c.employeeId?.personalDetails?.lastName || ''}`.trim() || 'Staff Member';
             const offence = c.offences?.[0] || {};
             const offenceText = offence.offence || '';
-            const occurrence = offence.occurrence || '';
+            const shortOcc = formatOccurrenceShort(offence.occurrence || '');
+            const rangeCodes = getRangeCodesForCase(c, dbOffences);
             const isSmtCase = isSmtForwardedCase(c);
             const smtAction = getSmtAction(c);
+            const smtActionCode = extractActionCode(smtAction);
+            const smtActionLabel = extractActionLabel(smtAction);
             const smtRationale = getSmtRationale(c);
             const hrAction = getHrAction(c);
+            const hrActionCode = extractActionCode(hrAction);
+            const hrActionLabel = extractActionLabel(hrAction);
             const hrRationale = getHrRationale(c);
+            const findings = c.investigationDetails?.findings || c.investigationSummary || '';
 
             return (
-              <div key={c._id} className="bg-white border border-gray-200 rounded-lg p-5 shadow-sm">
+              <div key={c._id} className="bg-white border border-[#E2DDD4] rounded-xl p-5 shadow-2xs">
 
                 {/* Case Header */}
-                <div className="mb-4">
-                  <h3 className="font-bold text-[#0f172a] text-[15px]">
-                    {caseId} : {c.employeeId?.personalDetails?.firstName} {c.employeeId?.personalDetails?.lastName}
+                <div className="mb-3">
+                  <h3 className="font-bold text-[#0D2B55] text-[15px] leading-snug">
+                    {caseId} · {empName}
                   </h3>
-                  {offenceText && <p className="text-[13px] text-gray-500 mt-0.5">{offenceText}</p>}
-                </div>
-
-                {/* Meta Grid */}
-                <div className="grid grid-cols-2 md:grid-cols-3 gap-4 text-[13px] text-gray-600 mb-4 bg-gray-50 p-3 rounded">
-                  <div><span className="font-bold text-gray-800">Occurrence:</span> {occurrence}</div>
-                  <div className="col-span-2"><span className="font-bold text-gray-800">Route:</span> {isSmtCase ? 'HR → SMT → CEO' : 'HR → CEO (direct)'}</div>
-                </div>
-
-                {/* Recommendation Box: SMT recommendation if forwarded by SMT; HR recommended if forwarded directly by HR */}
-                <div className="space-y-3 mb-4">
-                  {isSmtCase ? (
-                    <div className="text-[13px] bg-red-50 border border-red-100 p-3 rounded text-red-900">
-                      <span className="font-bold">SMT recommendation:</span> {smtAction}
-                      {smtRationale && (
-                        <p className="text-red-800 mt-1 italic border-l-2 border-red-300 pl-2">
-                          SMT rationale: "{smtRationale}"
-                        </p>
-                      )}
-                    </div>
-                  ) : (
-                    hrAction && (
-                      <div className="text-[13px]">
-                        <span className="font-bold text-gray-800">HR recommended:</span> {hrAction}
-                        {hrRationale && (
-                          <p className="text-gray-500 mt-1 italic block break-words border-l-2 border-gray-300 pl-2">
-                            HR rationale: "{hrRationale}"
-                          </p>
-                        )}
-                      </div>
-                    )
+                  {offenceText && (
+                    <p className="text-[12px] text-[#7C746C] mt-0.5">{offenceText}</p>
                   )}
                 </div>
 
-                {/* Investigation Snippet */}
-                {(c.investigationDetails?.findings || c.investigationSummary) && (
-                  <div className="text-[13px] text-gray-700 mb-6 border-t border-gray-100 pt-4">
-                    <span className="font-bold">Investigation:</span> <span className="text-gray-600">{c.investigationDetails?.findings || c.investigationSummary}</span>
+                {/* Vertical Metadata Lines */}
+                <div className="space-y-1.5 text-[12px] text-[#4A453E]">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span>Occurrence:</span>
+                    <span className="font-bold text-[#0D2B55]">{shortOcc}</span>
+                    {rangeCodes.length > 0 && (
+                      <>
+                        <span>— range</span>
+                        <span className="inline-flex items-center gap-1">
+                          {rangeCodes.map((code, idx) => (
+                            <React.Fragment key={`${code}-${idx}`}>
+                              {idx > 0 && <span className="text-[#9E978E]">&rarr;</span>}
+                              <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${getActionPillClass(code)}`}>
+                                {code}
+                              </span>
+                            </React.Fragment>
+                          ))}
+                        </span>
+                      </>
+                    )}
+                  </div>
+
+                  <div>
+                    <span>Route: </span>
+                    <span className="font-semibold text-[#0D2B55]">
+                      {isSmtCase ? 'HR → SMT → CEO' : 'HR → CEO (direct)'}
+                    </span>
+                  </div>
+
+                  {hrAction && (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span>HR recommends:</span>
+                      {hrActionCode && (
+                        <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${getActionPillClass(hrActionCode)}`}>
+                          {hrActionCode}
+                        </span>
+                      )}
+                      <span className="font-medium text-[#2D2A26]">{hrActionLabel}</span>
+                    </div>
+                  )}
+                </div>
+
+                {/* HR Rationale Box */}
+                {hrRationale && (
+                  <div className="mt-2.5 bg-[#FAF8F4] border border-[#E2DDD4] rounded-lg px-3.5 py-2 text-[12px] italic text-[#4A453E] break-words">
+                    HR rationale: &ldquo;{hrRationale}&rdquo;
+                  </div>
+                )}
+
+                {/* Investigation Line */}
+                {findings && (
+                  <div className="mt-2.5 text-[12px] text-[#4A453E]">
+                    <span className="font-semibold text-[#2D2A26]">Investigation:</span> {findings}
+                  </div>
+                )}
+
+                {/* SMT Recommendation Box */}
+                {isSmtCase && (
+                  <div className="mt-3 bg-[#FFF9F2] border border-[#F5E0C8] rounded-xl px-4 py-3">
+                    <div className="text-[11px] font-bold text-[#9A3412] mb-1">
+                      SMT recommendation
+                    </div>
+                    <div className="flex flex-wrap items-center gap-1.5 text-[13px] font-semibold text-[#2D2A26]">
+                      {smtActionCode && (
+                        <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${getActionPillClass(smtActionCode)}`}>
+                          {smtActionCode}
+                        </span>
+                      )}
+                      <span>{smtActionLabel || smtAction}</span>
+                    </div>
+                    {smtRationale && (
+                      <p className="text-[11.5px] text-[#5A524C] mt-1">{smtRationale}</p>
+                    )}
                   </div>
                 )}
 
                 {/* Footer Actions */}
-                <div className="flex items-center justify-between border-t border-gray-100 pt-4 mt-2">
-                  <div className="flex items-center gap-2">
-                    <span className="bg-[#f3e8ff] text-[#6b21a8] px-3 py-1.5 rounded-full text-[11px] font-bold border border-[#e9d5ff]">
-                      With CEO
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-2.5 mt-4 pt-1">
+                  <span className="bg-[#EDE9FE] text-[#6D28D9] px-3 py-1 rounded-full text-[11px] font-bold">
+                    With CEO
+                  </span>
+
+                  <div className="inline-flex items-center gap-1.5">
                     <button
+                      type="button"
                       onClick={() => openHistoryModal(c)}
-                      className="bg-white border border-gray-300 text-gray-700 px-4 py-2 rounded text-[12px] font-bold hover:bg-gray-50 transition-colors flex items-center gap-2"
+                      className="bg-white border border-[#D1D5DB] hover:bg-[#FAF8F4] text-[#0D2B55] px-3.5 py-1.5 rounded-lg text-[11.5px] font-semibold transition-colors cursor-pointer"
                     >
-                      <History size={14} /> View full case history
+                      View full case history
                     </button>
+                    <TooltipBadge text="Open the full 9-step case record: prior counselling, line manager statement, HR investigation, witness statements, uploaded evidence, Jury of Peers, recommendations, and audit trail." />
+                  </div>
+
+                  <div className="inline-flex items-center gap-1.5">
                     <button
+                      type="button"
                       onClick={() => openDecisionModal(c)}
-                      className="bg-[#0f172a] text-white px-5 py-2 rounded text-[12px] font-bold hover:bg-gray-800 transition-colors"
+                      className="bg-[#0D2B55] hover:bg-[#153B70] text-white px-4 py-1.5 rounded-lg text-[11.5px] font-semibold transition-colors cursor-pointer shadow-2xs"
                     >
                       Make final decision
                     </button>
+                    <TooltipBadge text="Choose the final disciplinary action within the offence range and close the case." />
                   </div>
                 </div>
 
@@ -280,6 +489,23 @@ export default function CEOReferrals() {
             );
           })
         )}
+      </div>
+
+      {/* Floating Buttons: Help & Guided Tour */}
+      <div className="fixed bottom-5 right-5 flex flex-col items-end gap-2 z-40">
+        <button
+          type="button"
+          className="flex items-center gap-1.5 bg-[#C9A84C] hover:bg-[#B8963D] text-[#0D2B55] text-[11px] font-bold px-3.5 py-1.5 rounded-full shadow-md transition-all cursor-pointer"
+        >
+          <span className="w-2 h-2 rounded-full bg-white/80"></span>
+          Help
+        </button>
+        <button
+          type="button"
+          className="flex items-center gap-1.5 bg-[#0D2B55] hover:bg-[#153B70] text-white text-[11px] font-bold px-3 py-1.5 rounded-full shadow-md transition-all cursor-pointer"
+        >
+          ? Guided tour
+        </button>
       </div>
 
       {/* FULL CASE HISTORY MODAL */}
@@ -420,19 +646,24 @@ export default function CEOReferrals() {
 
                 {/* 6. Evidence */}
                 <div className="bg-white border border-gray-200 rounded-lg p-5 shadow-sm">
-                  <h4 className="font-bold text-[#0f172a] text-sm flex items-center gap-2 mb-3 border-b pb-2">
-                    <span className="bg-gray-200 text-gray-800 rounded-full w-5 h-5 flex items-center justify-center text-xs">6</span>
-                    Evidence
-                  </h4>
-                  {evidenceList.length === 0 ? (
-                    <p className="text-[13px] text-gray-500 italic">No documents or images uploaded.</p>
-                  ) : (
-                    <ul className="list-disc pl-5 space-y-1 text-[13px] text-gray-700">
-                      {evidenceList.map((file, idx) => (
-                        <li key={idx}>{typeof file === 'string' ? file : (file.name || file.filename)}</li>
-                      ))}
-                    </ul>
-                  )}
+                  <div className="flex items-center justify-between gap-2 mb-3 border-b pb-2">
+                    <h4 className="font-bold text-[#0f172a] text-sm flex items-center gap-2">
+                      <span className="bg-gray-200 text-gray-800 rounded-full w-5 h-5 flex items-center justify-center text-xs">6</span>
+                      Evidence
+                    </h4>
+                    <EvidenceSourceFilter
+                      files={evidenceList}
+                      evidenceDetails={selectedCase.evidenceDetails}
+                      value={evidenceSourceFilter}
+                      onChange={setEvidenceSourceFilter}
+                    />
+                  </div>
+                  <EvidenceGallery
+                    files={evidenceList}
+                    evidenceDetails={selectedCase.evidenceDetails}
+                    sourceFilter={evidenceSourceFilter}
+                    emptyText="No documents or images uploaded."
+                  />
                 </div>
 
                 {/* 7. Escalation & Recommendations */}

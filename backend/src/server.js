@@ -9,6 +9,8 @@ require('dotenv').config();
 const express = require('express');
 const mongoose = require('mongoose');
 const cors = require('cors');
+const helmet = require('helmet');
+const compression = require('compression');
 
 // 🚨 UPGRADE: INITIALIZE EVENT LISTENERS FOR BACKGROUND TASKS (EMAILS)
 // This must be required early so it starts listening before routes are hit
@@ -42,7 +44,7 @@ app.set('trust proxy', 1);
 // 🚨 BULLETPROOF CORS CONFIGURATION: Parses both FRONTEND_URL & ALLOWED_ORIGINS safely
 const parseOrigins = (envVar) => {
   if (!envVar) return [];
-  return envVar.split(',').map(item => item.trim().replace(/\/$/, ''));
+  return envVar.split(',').map(item => item.trim().replace(/\/$/, '')).filter(Boolean);
 };
 
 const allowedOrigins = [
@@ -58,18 +60,24 @@ const corsOptions = {
     if (!origin) return callback(null, true);
 
     const cleanOrigin = origin.trim().replace(/\/$/, '');
+    let hostname = '';
+    try {
+      hostname = new URL(cleanOrigin).hostname.toLowerCase();
+    } catch {
+      hostname = '';
+    }
 
-    const isAllowed = 
+    const isAllowed =
       allowedOrigins.includes(cleanOrigin) ||
-      allowedOrigins.some(allowed => cleanOrigin.startsWith(allowed)) ||
-      cleanOrigin.endsWith('.vercel.app') ||
-      cleanOrigin.endsWith('.railway.app') ||
-      cleanOrigin.includes('fsmpc.com') ||
-      cleanOrigin.includes('localhost') ||
-      cleanOrigin.includes('127.0.0.1') ||
-      cleanOrigin.includes('192.168.') ||
-      cleanOrigin.includes('10.') ||
-      cleanOrigin.includes('172.');
+      hostname.endsWith('.vercel.app') ||
+      hostname.endsWith('.railway.app') ||
+      hostname === 'fsmpc.com' ||
+      hostname.endsWith('.fsmpc.com') ||
+      hostname === 'localhost' ||
+      hostname === '127.0.0.1' ||
+      hostname.startsWith('192.168.') ||
+      hostname.startsWith('10.') ||
+      hostname.startsWith('172.');
 
     if (isAllowed) {
       return callback(null, true);
@@ -84,11 +92,17 @@ const corsOptions = {
   optionsSuccessStatus: 200 // Ensures legacy browsers return HTTP 200 on OPTIONS preflight
 };
 
+app.use(helmet({
+  contentSecurityPolicy: false,
+  crossOriginResourcePolicy: { policy: 'cross-origin' }
+}));
+app.use(compression());
+
 // Apply CORS middleware and handle explicit HTTP OPTIONS preflight requests globally
 app.use(cors(corsOptions));
 app.options(/.*/, cors(corsOptions));
 
-app.use(express.json());
+app.use(express.json({ limit: '10mb' }));
 
 // 🚨 UPGRADE: Activate the global logger to watch all incoming requests
 app.use(apiLogger);
@@ -110,7 +124,7 @@ app.use('/api/v1/quarterly-scorecards', require('./routes/quarterlyScorecardRout
 app.use('/api/v1/executive', require('./routes/executiveRoutes'));
 app.use('/api/v1/reports', require('./routes/boardReportRoutes'));
 app.use('/api/v1/disciplinary', require('./routes/disciplinaryRoutes'));
-app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
+app.use('/uploads', express.static(path.join(__dirname, 'uploads'), { dotfiles: 'ignore' }));
 app.use('/api/v1/hr-queue', hrQueueRoutes);
 app.use('/api/v1/offences', offenceRoutes);
 app.use('/api/v1/property-items', require('./routes/propertyRoutes'));

@@ -5,6 +5,7 @@ import {
   X, AlertCircle, Gavel, Loader2
 } from 'lucide-react';
 import api from '../../../../lib/api';
+import EvidenceGallery, { EvidenceSourceFilter } from '../../../../components/EvidenceGallery';
 
 const DEFAULT_REFERRAL_CASE = {
   _id: 'mock-1056',
@@ -175,6 +176,12 @@ const normalizeCase = (rawCase) => {
         : Array.isArray(rawCase?.investigationDetails?.witnesses)
           ? rawCase.investigationDetails.witnesses
           : [],
+      attachedFiles: Array.isArray(rawCase?.attachedFiles)
+        ? rawCase.attachedFiles
+        : Array.isArray(rawCase?.evidenceFiles)
+          ? rawCase.evidenceFiles
+          : [],
+      evidenceDetails: Array.isArray(rawCase?.evidenceDetails) ? rawCase.evidenceDetails : [],
       evidence:
         rawCase?.history?.evidence ||
         (Array.isArray(rawCase?.evidenceFiles) && rawCase.evidenceFiles.length > 0
@@ -275,6 +282,11 @@ export default function SMTReferralsPage() {
   // Modals State
   const [historyModalOpen, setHistoryModalOpen] = useState(false);
   const [selectedCase, setSelectedCase] = useState(null);
+  const [evidenceSourceFilter, setEvidenceSourceFilter] = useState('ALL');
+
+  useEffect(() => {
+    setEvidenceSourceFilter('ALL');
+  }, [selectedCase?._id, historyModalOpen]);
 
   const [recommendModalOpen, setRecommendModalOpen] = useState(false);
   const [recommendationData, setRecommendationData] = useState({ action: '', rationale: '' });
@@ -700,10 +712,33 @@ export default function SMTReferralsPage() {
                 <div className="absolute -left-[13px] top-0 w-6 h-6 bg-slate-200 text-slate-600 rounded-full flex items-center justify-center text-xs font-bold ring-4 ring-white">
                   6
                 </div>
-                <h3 className="font-bold text-[#0D2B55] mb-2 uppercase text-xs tracking-wider">Evidence</h3>
-                <div className="text-sm text-slate-500 italic bg-[#FAF8F4] p-3 rounded-lg border border-[#E2DDD4]">
-                  {selectedCase.history.evidence}
+                <div className="flex items-center justify-between gap-2 mb-2">
+                  <h3 className="font-bold text-[#0D2B55] uppercase text-xs tracking-wider">Evidence</h3>
+                  <EvidenceSourceFilter
+                    files={
+                      Array.isArray(selectedCase.attachedFiles) && selectedCase.attachedFiles.length > 0
+                        ? selectedCase.attachedFiles
+                        : Array.isArray(selectedCase.history?.attachedFiles)
+                          ? selectedCase.history.attachedFiles
+                          : []
+                    }
+                    evidenceDetails={selectedCase.evidenceDetails || selectedCase.history?.evidenceDetails}
+                    value={evidenceSourceFilter}
+                    onChange={setEvidenceSourceFilter}
+                  />
                 </div>
+                <EvidenceGallery
+                  files={
+                    Array.isArray(selectedCase.attachedFiles) && selectedCase.attachedFiles.length > 0
+                      ? selectedCase.attachedFiles
+                      : Array.isArray(selectedCase.history?.attachedFiles)
+                        ? selectedCase.history.attachedFiles
+                        : []
+                  }
+                  evidenceDetails={selectedCase.evidenceDetails || selectedCase.history?.evidenceDetails}
+                  sourceFilter={evidenceSourceFilter}
+                  emptyText={selectedCase.history.evidence || 'No documents or images uploaded.'}
+                />
               </div>
 
               {/* 7. Jury of Peers */}

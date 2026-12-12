@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import api from '../../../../../lib/api';
+import EvidenceGallery, { EvidenceSourceFilter, getEvidenceUrl, getDisplayFileName } from '../../../../../components/EvidenceGallery';
 
 const MAX_CASES_PER_EMPLOYEE = 3;
 const SIX_MONTHS_MS = 180 * 24 * 60 * 60 * 1000;
@@ -129,6 +130,11 @@ function RaiseCaseForm() {
 
   // Modal State for "View History"
   const [viewingCase, setViewingCase] = useState(null);
+  const [evidenceSourceFilter, setEvidenceSourceFilter] = useState('ALL');
+
+  useEffect(() => {
+    setEvidenceSourceFilter('ALL');
+  }, [viewingCase?._id]);
 
   const dropdownRef = useRef(null);
 
@@ -358,19 +364,16 @@ function RaiseCaseForm() {
     }
   };
 
-  const getEvidenceUrl = (fileName) => {
-    if (!fileName) return '#';
-    if (fileName.startsWith('http')) return fileName;
-    const backendUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000';
-    const cleanBaseUrl = backendUrl.replace(/\/$/, '');
-    return `${cleanBaseUrl}/uploads/${fileName}`;
-  };
+  const getEvidenceFileUrl = (fileName) => getEvidenceUrl(fileName);
 
-  const ModalSection = ({ number, title, children }) => (
+  const ModalSection = ({ number, title, headerAction, children }) => (
     <div className="border border-[#E2DDD4] rounded-lg overflow-hidden mb-4 shadow-2xs">
-      <div className="bg-[#FAF8F4] border-b border-[#E2DDD4] px-4 py-2.5 flex items-center gap-2.5">
-        <span className="w-5 h-5 rounded-full bg-[#0D2B55] text-white text-[10px] flex items-center justify-center font-bold">{number}</span>
-        <span className="text-[13px] font-bold text-[#0D2B55]">{title}</span>
+      <div className="bg-[#FAF8F4] border-b border-[#E2DDD4] px-4 py-2.5 flex items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2.5">
+          <span className="w-5 h-5 rounded-full bg-[#0D2B55] text-white text-[10px] flex items-center justify-center font-bold">{number}</span>
+          <span className="text-[13px] font-bold text-[#0D2B55]">{title}</span>
+        </div>
+        {headerAction}
       </div>
       <div className="p-4 bg-white text-[13px] text-slate-700">
         {children}
@@ -673,7 +676,15 @@ function RaiseCaseForm() {
               {existingFiles.map((file, i) => (
                 <span key={`ex-${i}`} className="flex items-center gap-1.5 text-xs font-medium text-slate-700 bg-slate-100 px-3 py-1.5 rounded-md border border-slate-200">
                   <Paperclip size={12} className="text-slate-500" />
-                  {file}
+                  <a
+                    href={getEvidenceFileUrl(file)}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="hover:underline text-[#0D2B55]"
+                    title="Open file"
+                  >
+                    {getDisplayFileName(file)}
+                  </a>
                   <X size={12} className="cursor-pointer text-red-500 ml-1 hover:bg-red-100 rounded-full" onClick={() => removeExistingFile(file)} title="Remove file" />
                 </span>
               ))}
@@ -836,29 +847,24 @@ function RaiseCaseForm() {
               </ModalSection>
 
               {/* 6. Evidence */}
-              <ModalSection number="6" title="Evidence">
-                {viewingCase.attachedFiles && viewingCase.attachedFiles.length > 0 ? (
-                  <div className="flex flex-wrap gap-2">
-                    {viewingCase.attachedFiles.map((file, idx) => {
-                      const fileName = typeof file === 'string' ? file : file.name;
-                      return (
-                        <a
-                          key={idx}
-                          href={getEvidenceUrl(fileName)}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="flex items-center gap-1.5 bg-[#FAF8F4] text-slate-700 hover:bg-[#F5F2EB] transition-colors px-2.5 py-1.5 rounded-md border border-[#E2DDD4] text-xs font-medium cursor-pointer"
-                          title="Click to preview or download"
-                        >
-                          <Paperclip size={14} className="text-slate-500" />
-                          {fileName}
-                        </a>
-                      )
-                    })}
-                  </div>
-                ) : (
-                  <span className="text-slate-500 italic text-xs">No documents or images uploaded.</span>
-                )}
+              <ModalSection
+                number="6"
+                title="Evidence"
+                headerAction={
+                  <EvidenceSourceFilter
+                    files={viewingCase.attachedFiles}
+                    evidenceDetails={viewingCase.evidenceDetails}
+                    value={evidenceSourceFilter}
+                    onChange={setEvidenceSourceFilter}
+                  />
+                }
+              >
+                <EvidenceGallery
+                  files={viewingCase.attachedFiles}
+                  evidenceDetails={viewingCase.evidenceDetails}
+                  sourceFilter={evidenceSourceFilter}
+                  emptyText="No documents or images uploaded."
+                />
               </ModalSection>
 
               {/* 7. Escalation & recommendations */}

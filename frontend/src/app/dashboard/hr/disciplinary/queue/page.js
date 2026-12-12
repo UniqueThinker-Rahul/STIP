@@ -9,6 +9,7 @@ import {
   Paperclip
 } from 'lucide-react';
 import api from '../../../../../lib/api';
+import EvidenceGallery, { EvidenceSourceFilter } from '../../../../../components/EvidenceGallery';
 
 const ACTIONS = {
   A: "A — Admonishment (verbal warning)",
@@ -311,6 +312,7 @@ export default function HRQueue() {
   const [activeModal, setActiveModal] = useState(null);
   const [selectedCase, setSelectedCase] = useState(null);
   const [modalFormData, setModalFormData] = useState({});
+  const [evidenceSourceFilter, setEvidenceSourceFilter] = useState('ALL');
   const [witnesses, setWitnesses] = useState([{ name: '', employeeId: '', statement: '' }]);
   const [juryMembers, setJuryMembers] = useState([{ name: '', employeeId: '', role: '' }]);
   const [isJuryActive, setIsJuryActive] = useState(false);
@@ -369,6 +371,7 @@ export default function HRQueue() {
 
   const handleAction = (action, caseItem) => {
     setSelectedCase(caseItem);
+    setEvidenceSourceFilter('ALL');
     setActiveModal(action);
     setModalFormData({
       noticeDate: caseItem?.noticeDate
@@ -378,7 +381,8 @@ export default function HRQueue() {
       discussionManager: caseItem?.investigationDetails?.discussionManager || '',
       discussionEmployee: caseItem?.investigationDetails?.discussionEmployee || '',
       response: '',
-      note: 'No response received within 5 working days.'
+      note: 'No response received within 5 working days.',
+      files: []
     });
     setWitnesses(
       caseItem?.investigationDetails?.witnesses?.length
@@ -412,17 +416,34 @@ export default function HRQueue() {
 
     try {
       let finalPayload = { ...payload };
+      let requestConfig = undefined;
 
       if (endpoint === 'investigate') {
-        finalPayload = {
-          findings: modalFormData.findings ?? selectedCase?.investigationDetails?.findings ?? '',
-          discussionManager: modalFormData.discussionManager ?? selectedCase?.investigationDetails?.discussionManager ?? '',
-          discussionEmployee: modalFormData.discussionEmployee ?? selectedCase?.investigationDetails?.discussionEmployee ?? '',
-          witnesses: witnesses.filter(w => w.name.trim() !== '')
-        };
+        const cleanWitnesses = witnesses.filter(w => w.name.trim() !== '');
+        const pendingFiles = Array.isArray(modalFormData.files)
+          ? modalFormData.files
+          : (modalFormData.files ? Array.from(modalFormData.files) : []);
+
+        if (pendingFiles.length > 0) {
+          const formData = new FormData();
+          formData.append('findings', modalFormData.findings ?? selectedCase?.investigationDetails?.findings ?? '');
+          formData.append('discussionManager', modalFormData.discussionManager ?? selectedCase?.investigationDetails?.discussionManager ?? '');
+          formData.append('discussionEmployee', modalFormData.discussionEmployee ?? selectedCase?.investigationDetails?.discussionEmployee ?? '');
+          formData.append('witnesses', JSON.stringify(cleanWitnesses));
+          pendingFiles.forEach((f) => formData.append('files', f));
+          finalPayload = formData;
+          requestConfig = { headers: { 'Content-Type': undefined } };
+        } else {
+          finalPayload = {
+            findings: modalFormData.findings ?? selectedCase?.investigationDetails?.findings ?? '',
+            discussionManager: modalFormData.discussionManager ?? selectedCase?.investigationDetails?.discussionManager ?? '',
+            discussionEmployee: modalFormData.discussionEmployee ?? selectedCase?.investigationDetails?.discussionEmployee ?? '',
+            witnesses: cleanWitnesses
+          };
+        }
       }
 
-      await api.post(`/disciplinary/hr-queue/${targetId}/${endpoint}`, finalPayload);
+      await api.post(`/disciplinary/hr-queue/${targetId}/${endpoint}`, finalPayload, requestConfig);
       if (activeModal) closeModal();
       fetchQueueData();
     } catch (error) {
@@ -1206,20 +1227,75 @@ export default function HRQueue() {
 
                   <div>
                     <label className="block text-xs font-semibold text-[#0D2B55] mb-1.5">
-                      Evidence &mdash; documents &amp; images
+                      Evidence &mdash; documents, images &amp; videos
                     </label>
                     <div className="border border-dashed border-[#C9A84C] bg-[#FAF8F4] rounded-2xl p-4 text-center cursor-pointer hover:bg-[#F5F2EB] transition-colors relative">
                       <input
                         type="file"
                         multiple
+                        accept="image/*, video/*, audio/*, .pdf, .doc, .docx, .xls, .xlsx, .csv, .txt"
                         className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-                        onChange={(e) => setModalFormData({ ...modalFormData, files: e.target.files })}
+                        onChange={(e) => {
+                          const picked = Array.from(e.target.files || []);
+                          const prevFiles = Array.isArray(modalFormData.files)
+                            ? modalFormData.files
+                            : (modalFormData.files ? Array.from(modalFormData.files) : []);
+                          setModalFormData({ ...modalFormData, files: [...prevFiles, ...picked] });
+                          e.target.value = '';
+                        }}
                       />
                       <div className="flex items-center justify-center gap-2 text-xs font-medium text-[#0D2B55]">
                         <Paperclip size={15} className="text-[#0D2B55]" />
-                        Click to upload documents or images
+                        Click to upload documents, images or videos
                       </div>
                     </div>
+
+                    {Array.isArray(modalFormData.files) && modalFormData.files.length > 0 && (
+                      <div className="mt-2.5 flex flex-wrap gap-2">
+                        {modalFormData.files.map((file, idx) => (
+                          <span
+                            key={`${file.name}-${idx}`}
+                            className="inline-flex items-center gap-1.5 text-[11px] font-medium text-[#0D2B55] bg-[#FAF8F4] px-2.5 py-1 rounded-lg border border-[#E2DDD4]"
+                          >
+                            <Paperclip size={12} className="text-[#9E978E]" />
+                            {file.name}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const updated = modalFormData.files.filter((_, i) => i !== idx);
+                                setModalFormData({ ...modalFormData, files: updated });
+                              }}
+                              className="text-red-500 hover:bg-red-100 rounded-full p-0.5 ml-0.5 cursor-pointer"
+                              title="Remove file"
+                            >
+                              <X size={11} />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                    {Array.isArray(selectedCase?.attachedFiles) && selectedCase.attachedFiles.length > 0 && (
+                      <div className="mt-3">
+                        <div className="flex items-center justify-between gap-2 mb-1.5">
+                          <div className="text-[11px] font-semibold text-[#64748B] uppercase tracking-wider">
+                            Uploaded evidence on file ({selectedCase.attachedFiles.length})
+                          </div>
+                          <EvidenceSourceFilter
+                            files={selectedCase.attachedFiles}
+                            evidenceDetails={selectedCase.evidenceDetails}
+                            value={evidenceSourceFilter}
+                            onChange={setEvidenceSourceFilter}
+                          />
+                        </div>
+                        <EvidenceGallery
+                          files={selectedCase.attachedFiles}
+                          evidenceDetails={selectedCase.evidenceDetails}
+                          sourceFilter={evidenceSourceFilter}
+                          emptyText=""
+                        />
+                      </div>
+                    )}
                   </div>
 
                   <p className="text-xs text-[#7C746C] leading-relaxed">

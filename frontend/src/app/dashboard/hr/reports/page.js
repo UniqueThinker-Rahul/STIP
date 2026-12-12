@@ -447,6 +447,8 @@ const generateStyledExcelXml = (title, columns, rows) => {
 
 export default function Reports() {
   const [quarters, setQuarters] = useState([]);
+  const [scorecards, setScorecards] = useState([]);
+  const [activeQuarterMetrics, setActiveQuarterMetrics] = useState(null);
   const [selectedQuarterId, setSelectedQuarterId] = usePersistentFilter('reports_qtr_id', '');
   const [activeQuarterData, setActiveQuarterData] = useState(null);
 
@@ -481,6 +483,73 @@ export default function Reports() {
 
   const availableYears = Array.from(new Set(quarters.map(q => q.year).filter(Boolean))).sort((a, b) => String(b).localeCompare(String(a)));
   const activePerformanceYear = selectedPerformanceYear || (availableYears.length > 0 ? availableYears[0] : new Date().getFullYear().toString());
+
+  // Multi-source scorecard lock inspector (matches ceo/kpa and ceo/QuarterlyScorecard)
+  const checkIsQuarterLocked = (qData, scorecardsList = [], metricData = null) => {
+    if (!qData) return false;
+
+    if (
+      qData.isLocked === true ||
+      qData.isLocked === 'true' ||
+      qData.isScorecardLocked === true ||
+      qData.isScorecardLocked === 'true' ||
+      qData.isKpaLocked === true ||
+      qData.isKpaLocked === 'true' ||
+      qData.scorecardLocked === true ||
+      qData.kpaLocked === true ||
+      qData.locked === true ||
+      qData.locked === 'true'
+    ) {
+      return true;
+    }
+
+    const statusStr = String(qData.status || qData.state || '').toUpperCase();
+    if (['LOCKED', 'LOCKED_BY_CEO', 'COMPLETED', 'APPROVED', 'CLOSED', 'FINALIZED'].includes(statusStr)) {
+      return true;
+    }
+
+    if (metricData && (metricData.locked === true || metricData.locked === 'true')) {
+      return true;
+    }
+
+    const qNumMatch = String(qData.name || '').match(/Q([1-4])/i);
+    const qLabel = qNumMatch ? `Q${qNumMatch[1]}` : '';
+
+    if (scorecardsList && scorecardsList.length > 0) {
+      const matchingScorecard = scorecardsList.find((s) => {
+        if ((s.quarterId?._id || s.quarterId) === qData._id) return true;
+        const dQ = String(s.quarter || s.period?.quarter || '').trim().toUpperCase();
+        const normalizedDQ = dQ && !dQ.startsWith('Q') ? `Q${dQ}` : dQ;
+        const yearMatches = s.year === undefined || Number(s.year) === Number(qData.year);
+        return Boolean(qLabel && normalizedDQ === qLabel && yearMatches);
+      });
+      if (matchingScorecard) {
+        if (
+          matchingScorecard.isLocked === true ||
+          matchingScorecard.isLocked === 'true' ||
+          matchingScorecard.locked === true ||
+          matchingScorecard.locked === 'true' ||
+          ['LOCKED', 'LOCKED_BY_CEO', 'COMPLETED', 'APPROVED', 'FINALIZED'].includes(String(matchingScorecard.status).toUpperCase())
+        ) {
+          return true;
+        }
+      }
+    }
+
+    const jsonStr = JSON.stringify(qData).toLowerCase();
+    if (
+      jsonStr.includes('"islocked":true') ||
+      jsonStr.includes('"islocked":"true"') ||
+      jsonStr.includes('"isscorecardlocked":true') ||
+      jsonStr.includes('"iskpalocked":true') ||
+      jsonStr.includes('"scorecardlocked":true') ||
+      jsonStr.includes('"status":"locked"')
+    ) {
+      return true;
+    }
+
+    return false;
+  };
 
   const getAppraisalRatingCode = (app) => {
     const ratingStr = String(
@@ -518,6 +587,14 @@ export default function Reports() {
 
         const fetchedQuarters = res.data?.data || [];
         setQuarters(fetchedQuarters);
+
+        const uniqueYears = Array.from(new Set(fetchedQuarters.map(q => q.year).filter(Boolean)));
+        if (uniqueYears.length > 0) {
+          const scResponses = await Promise.all(
+            uniqueYears.map(yr => api.get(`/quarterly-scorecards/${yr}`).catch(() => ({ data: { data: [] } })))
+          );
+          setScorecards(scResponses.flatMap(r => r.data?.data || []));
+        }
 
         // Guard clause: Only set default if no persistent quarter is selected or if the saved one doesn't exist
         if (fetchedQuarters.length > 0) {
@@ -560,11 +637,36 @@ export default function Reports() {
     initData();
   }, []);
 
-  // Update active quarter data when dropdown changes
+  // Update active quarter data when dropdown changes & check scorecard lock from KPA / QuarterlyScorecard endpoints
   useEffect(() => {
     if (selectedQuarterId) {
       const q = quarters.find(q => q._id === selectedQuarterId);
       setActiveQuarterData(q);
+
+      if (q) {
+        const qNumMatch = String(q.name || '').match(/Q([1-4])/i);
+        const qNum = qNumMatch ? parseInt(qNumMatch[1], 10) : null;
+        const targetYear = q.year || new Date().getFullYear();
+        const targetMonth = qNum ? qNum * 3 : null;
+
+        Promise.all([
+          targetMonth
+            ? api.get(`/company-metrics/${targetYear}/${targetMonth}`).catch(() => ({ data: { data: null } }))
+            : Promise.resolve({ data: { data: null } }),
+          api.get(`/quarterly-scorecards/${targetYear}`).catch(() => ({ data: { data: [] } }))
+        ]).then(([mRes, scRes]) => {
+          setActiveQuarterMetrics(mRes?.data?.data || null);
+          const scList = scRes?.data?.data || [];
+          if (scList.length > 0) {
+            setScorecards((prev) => {
+              const otherYears = prev.filter(s => Number(s.year) !== Number(targetYear));
+              return [...otherYears, ...scList];
+            });
+          }
+        }).catch(() => {});
+      } else {
+        setActiveQuarterMetrics(null);
+      }
     }
   }, [selectedQuarterId, quarters]);
 
@@ -888,25 +990,52 @@ export default function Reports() {
       return setSuccess({ show: true, icon: '⚠️', title: 'Action Required', detail: 'Please select a reporting quarter or check an annual year first.' });
     }
 
-    // 🚨 DEBUGGING: Print the exact quarter object from the database to your browser console
-    console.log("QUARTER DATA FROM DB:", activeQuarterData);
+    let currentQuarter = activeQuarterData;
+    let currentScorecards = scorecards;
+    let currentMetrics = activeQuarterMetrics;
 
-    // 🚨 FIX: Make the lock check more resilient. 
-    // It will check for 'isLocked: true', OR 'status: "LOCKED"', OR if the word "lock" appears anywhere.
-    const isActuallyLocked =
-      activeQuarterData?.isLocked === true ||
-      activeQuarterData?.status === 'LOCKED' ||
-      activeQuarterData?.isLocked === 'true' ||
-      JSON.stringify(activeQuarterData).toLowerCase().includes('"islocked":true');
+    if (reportType === 'awards' || reportType === 'board') {
+      try {
+        const freshQRes = await api.get('/quarters').catch(() => null);
+        if (freshQRes?.data?.data) {
+          const found = freshQRes.data.data.find(q => q._id === selectedQuarterId);
+          if (found) currentQuarter = found;
+        }
 
-    // Security Check
-    if ((reportType === 'awards' || reportType === 'board') && !isActuallyLocked) {
-      return setSuccess({
-        show: true,
-        icon: '🔒',
-        title: 'Scorecard Not Locked',
-        detail: `This report is highly sensitive. It is only available after the CEO locks the KPA scorecard for the ${activeQuarterData?.name} quarter. If you believe this is an error, please check the browser console.`
-      });
+        const qNumMatch = String(currentQuarter?.name || '').match(/Q([1-4])/i);
+        const qNum = qNumMatch ? parseInt(qNumMatch[1], 10) : null;
+        const targetYear = currentQuarter?.year || new Date().getFullYear();
+        const targetMonth = qNum ? qNum * 3 : null;
+
+        const [freshMRes, freshScRes] = await Promise.all([
+          targetMonth
+            ? api.get(`/company-metrics/${targetYear}/${targetMonth}`).catch(() => null)
+            : Promise.resolve(null),
+          api.get(`/quarterly-scorecards/${targetYear}`).catch(() => null)
+        ]);
+
+        if (freshMRes?.data?.data) {
+          currentMetrics = freshMRes.data.data;
+          setActiveQuarterMetrics(currentMetrics);
+        }
+        if (freshScRes?.data?.data) {
+          currentScorecards = freshScRes.data.data;
+        }
+      } catch (err) {
+        console.warn("Could not re-verify lock status from server", err);
+      }
+
+      const isActuallyLocked = checkIsQuarterLocked(currentQuarter, currentScorecards, currentMetrics);
+
+      // Security Check
+      if (!isActuallyLocked) {
+        return setSuccess({
+          show: true,
+          icon: '🔒',
+          title: 'Scorecard Not Locked',
+          detail: `This report is highly sensitive. It is only available after the CEO locks the KPA scorecard for the ${currentQuarter?.name || activeQuarterData?.name} quarter.`
+        });
+      }
     }
 
     setExportingState({ key: reportType, format });
@@ -1516,7 +1645,7 @@ export default function Reports() {
     );
   }
 
-  const isLocked = activeQuarterData?.isLocked || false;
+  const isLocked = checkIsQuarterLocked(activeQuarterData, scorecards, activeQuarterMetrics);
 
   const activeCommentRecord =
     commentsViewer.records.find(

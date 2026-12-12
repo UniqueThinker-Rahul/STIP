@@ -1,6 +1,6 @@
 'use client';
 
-import { Menu, LogOut, Bell, ChevronDown, Lock, Unlock, Clock, BarChart2, CheckCircle, Info, X } from 'lucide-react';
+import { Menu, LogOut, Bell, ChevronDown, Lock, Unlock, Clock, BarChart2, CheckCircle, Info, X, AlertTriangle } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useState, useEffect, useRef } from 'react';
 import Cookies from 'js-cookie';
@@ -121,16 +121,22 @@ export default function Header({ setIsOpen, user }) {
     };
     
     fetchHeaderData();
-    
-    const interval = setInterval(() => {
+
+    const refreshNotifications = () => {
       api.get('/notifications').then(res => {
         const fetchedNotifs = res.data?.data || [];
         setNotifications(fetchedNotifs);
         setUnreadCount(fetchedNotifs.filter(n => !n.isRead).length);
       }).catch(() => {});
-    }, 60000);
+    };
 
-    return () => clearInterval(interval);
+    window.addEventListener('stip:refresh-notifications', refreshNotifications);
+    const interval = setInterval(refreshNotifications, 30000);
+
+    return () => {
+      window.removeEventListener('stip:refresh-notifications', refreshNotifications);
+      clearInterval(interval);
+    };
   }, []); 
 
   // Handle clicking a single notification
@@ -310,8 +316,10 @@ export default function Header({ setIsOpen, user }) {
                         className={`p-[14px_16px] border-b border-[#E2DDD4] last:border-0 cursor-pointer transition-colors flex gap-[12px] ${!notif.isRead ? 'bg-[#F0F9FF] hover:bg-[#E0F2FE]' : 'bg-white hover:bg-[#FAF8F4]'}`}
                       >
                         <div className="mt-[2px] shrink-0">
-                          {notif.type?.includes('APPROVED') ? <CheckCircle size={16} className="text-[#059669]" /> :
+                          {notif.type?.includes('APPROVED') || notif.type === 'DISCIPLINARY_DECISION_RECORDED' ? <CheckCircle size={16} className="text-[#059669]" /> :
+                           notif.type === 'DISCIPLINARY_SERIOUS_ALERT' || notif.type === 'SECURITY_ALERT' ? <AlertTriangle size={16} className="text-[#DC2626]" /> :
                            notif.type?.includes('REJECTED') ? <Info size={16} className="text-[#DC2626]" /> :
+                           notif.type?.startsWith('DISCIPLINARY_') ? <AlertTriangle size={16} className="text-[#D97706]" /> :
                            <Bell size={16} className="text-[#1E40AF]" />}
                         </div>
                         <div className="flex-1 min-w-0">

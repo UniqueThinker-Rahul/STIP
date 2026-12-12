@@ -39,7 +39,12 @@ router.patch('/notification-email', async (req, res) => {
   try {
     const roleKey = req.body.roleContext || req.body.targetRole || req.body.role || req.user.role;
     const emailValue = req.body.notificationEmail !== undefined ? req.body.notificationEmail : (req.body.newEmail !== undefined ? req.body.newEmail : req.body.email);
-    const userId = req.body.userId || req.user.id || req.user._id;
+    const requestedUserId = req.body.userId;
+    const authUserId = String(req.user.id || req.user._id);
+    if (requestedUserId && String(requestedUserId) !== authUserId && req.user.role !== 'ICT_ADMIN') {
+      return res.status(403).json({ success: false, message: 'Forbidden. You can only update your own notification email.' });
+    }
+    const userId = requestedUserId || authUserId;
 
     if (!roleKey || typeof roleKey !== 'string') {
       return res.status(400).json({ success: false, message: 'Valid role key is required to update notification emails.' });

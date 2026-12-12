@@ -489,6 +489,9 @@ const RATING_DEFINITIONS = {
 export default function CEOReports() {
   const [quarters, setQuarters] = useState([]);
   const [scorecards, setScorecards] = useState([]);
+  const [activeQuarterMetrics, setActiveQuarterMetrics] = useState(null);
+  const [selectedFilterYear, setSelectedFilterYear] = usePersistentFilter('ceo_reports_filter_year', '');
+  const [isManualFilterYear, setIsManualFilterYear] = useState(false);
   const [selectedQuarterId, setSelectedQuarterId] = usePersistentFilter('ceo_reports_qtr_id', '');
   const [selectedPerformanceFilter, setSelectedPerformanceFilter] = useState('NI');
   const [selectedPerformanceYear, setSelectedPerformanceYear] = useState('');
@@ -496,8 +499,6 @@ export default function CEOReports() {
   const [activeQuarterData, setActiveQuarterData] = useState(null);
 
   // Line Manager Comments & Criteria Breakdown filter states
-  const [lineManagers, setLineManagers] = useState([]);
-  const [selectedLineManager, setSelectedLineManager] = useState('');
   const [annualYearInput, setAnnualYearInput] = useState('');
   const [checkedAnnualYear, setCheckedAnnualYear] = useState('');
   const [annualYearStatus, setAnnualYearStatus] = useState('');
@@ -517,10 +518,24 @@ export default function CEOReports() {
   const [isManualYear, setIsManualYear] = useState(false);
 
   const availableYears = Array.from(new Set(quarters.map(q => q.year).filter(Boolean))).sort((a, b) => String(b).localeCompare(String(a)));
+  const currentCalendarYear = new Date().getFullYear();
+  const topYearOptions = Array.from(
+    new Set([
+      currentCalendarYear - 2,
+      currentCalendarYear - 1,
+      currentCalendarYear,
+      currentCalendarYear + 1,
+      ...availableYears.map(y => Number(y)).filter(Boolean)
+    ])
+  ).sort((a, b) => b - a);
+  const effectiveFilterYear = String(selectedFilterYear || '').trim();
+  const filteredQuarters = effectiveFilterYear
+    ? quarters.filter(q => String(q.year) === effectiveFilterYear)
+    : quarters;
   const activePerformanceYear = selectedPerformanceYear || (availableYears.length > 0 ? availableYears[0] : new Date().getFullYear().toString());
 
-  // Dynamic multi-field scorecard lock inspector
-  const checkIsQuarterLocked = (qData, scorecardsList = []) => {
+  // Dynamic multi-field scorecard lock inspector (matches ceo/kpa and ceo/QuarterlyScorecard)
+  const checkIsQuarterLocked = (qData, scorecardsList = [], metricData = null) => {
     if (!qData) return false;
 
     if (
@@ -543,15 +558,27 @@ export default function CEOReports() {
       return true;
     }
 
+    if (metricData && (metricData.locked === true || metricData.locked === 'true')) {
+      return true;
+    }
+
+    const qNumMatch = String(qData.name || '').match(/Q([1-4])/i);
+    const qLabel = qNumMatch ? `Q${qNumMatch[1]}` : '';
+
     if (scorecardsList && scorecardsList.length > 0) {
-      const matchingScorecard = scorecardsList.find(s =>
-        (s.quarterId?._id || s.quarterId || s.quarter?._id || s.quarter) === qData._id
-      );
+      const matchingScorecard = scorecardsList.find((s) => {
+        if ((s.quarterId?._id || s.quarterId) === qData._id) return true;
+        const dQ = String(s.quarter || s.period?.quarter || '').trim().toUpperCase();
+        const normalizedDQ = dQ && !dQ.startsWith('Q') ? `Q${dQ}` : dQ;
+        const yearMatches = s.year === undefined || Number(s.year) === Number(qData.year);
+        return Boolean(qLabel && normalizedDQ === qLabel && yearMatches);
+      });
       if (matchingScorecard) {
         if (
           matchingScorecard.isLocked === true ||
           matchingScorecard.isLocked === 'true' ||
           matchingScorecard.locked === true ||
+          matchingScorecard.locked === 'true' ||
           ['LOCKED', 'LOCKED_BY_CEO', 'COMPLETED', 'APPROVED', 'FINALIZED'].includes(String(matchingScorecard.status).toUpperCase())
         ) {
           return true;
@@ -831,42 +858,39 @@ export default function CEOReports() {
     const initData = async () => {
       try {
         setLoading(true);
-        const [qRes, scRes, usersRes, appRes] = await Promise.all([
+        const [qRes, usersRes, appRes] = await Promise.all([
           api.get('/quarters').catch(() => ({ data: { data: [] } })),
-          api.get('/scorecards').catch(() => api.get('/kpa/scorecard').catch(() => ({ data: { data: [] } }))),
           api.get('/users').catch(() => ({ data: { data: [] } })),
           api.get('/appraisals').catch(() => ({ data: { data: [] } }))
         ]);
 
         const fetchedQuarters = qRes.data?.data || [];
-        const fetchedScorecards = scRes.data?.data || [];
         const allUsers = usersRes.data?.data || [];
         const allAppraisals = appRes.data?.data || [];
+
+        const uniqueYears = Array.from(new Set(fetchedQuarters.map(q => q.year).filter(Boolean)));
+        const scorecardResponses = await Promise.all(
+          uniqueYears.map(yr => api.get(`/quarterly-scorecards/${yr}`).catch(() => ({ data: { data: [] } })))
+        );
+        const fetchedScorecards = scorecardResponses.flatMap(r => r.data?.data || []);
 
         setQuarters(fetchedQuarters);
         setScorecards(fetchedScorecards);
 
         if (fetchedQuarters.length > 0) {
+          setSelectedFilterYear((prevY) => {
+            if (prevY && String(prevY).trim()) return String(prevY);
+            return String(fetchedQuarters[0]?.year || new Date().getFullYear());
+          });
           setSelectedQuarterId((prev) => {
             if (!prev || !fetchedQuarters.some(q => q._id === prev)) {
               return fetchedQuarters[0]._id;
             }
             return prev;
           });
+        } else {
+          setSelectedFilterYear((prevY) => (prevY && String(prevY).trim() ? String(prevY) : String(new Date().getFullYear())));
         }
-
-        const mgrSet = new Set();
-        allUsers.forEach((u) => {
-          if (!u.employmentDetails?.isActive || u.security?.role === 'CEO') return;
-          const matchingApp = allAppraisals.find(
-            (a) => String(a.employeeId?._id || a.employeeId) === String(u._id)
-          );
-          const mgrName = resolveEmployeeManagerName(u, matchingApp, allUsers);
-          if (mgrName && mgrName !== 'Unassigned') {
-            mgrSet.add(mgrName);
-          }
-        });
-        setLineManagers(Array.from(mgrSet).sort());
       } catch (err) {
         console.error("Failed to initialize CEO report filters", err);
       } finally {
@@ -877,9 +901,47 @@ export default function CEOReports() {
   }, []);
 
   useEffect(() => {
+    if (quarters.length === 0) return;
+    if (filteredQuarters.length === 0) {
+      if (selectedQuarterId) setSelectedQuarterId('');
+      setActiveQuarterData(null);
+      setActiveQuarterMetrics(null);
+      return;
+    }
+    if (!filteredQuarters.some(q => q._id === selectedQuarterId)) {
+      setSelectedQuarterId(filteredQuarters[0]._id);
+    }
+  }, [selectedFilterYear, quarters]);
+
+  useEffect(() => {
     if (selectedQuarterId && quarters.length > 0) {
       const q = quarters.find(q => q._id === selectedQuarterId);
       setActiveQuarterData(q || null);
+
+      if (q) {
+        const qNumMatch = String(q.name || '').match(/Q([1-4])/i);
+        const qNum = qNumMatch ? parseInt(qNumMatch[1], 10) : null;
+        const targetYear = q.year || new Date().getFullYear();
+        const targetMonth = qNum ? qNum * 3 : null;
+
+        Promise.all([
+          targetMonth
+            ? api.get(`/company-metrics/${targetYear}/${targetMonth}`).catch(() => ({ data: { data: null } }))
+            : Promise.resolve({ data: { data: null } }),
+          api.get(`/quarterly-scorecards/${targetYear}`).catch(() => ({ data: { data: [] } }))
+        ]).then(([mRes, scRes]) => {
+          setActiveQuarterMetrics(mRes?.data?.data || null);
+          const scList = scRes?.data?.data || [];
+          if (scList.length > 0) {
+            setScorecards((prev) => {
+              const otherYears = prev.filter(s => Number(s.year) !== Number(targetYear));
+              return [...otherYears, ...scList];
+            });
+          }
+        }).catch(() => {});
+      } else {
+        setActiveQuarterMetrics(null);
+      }
     }
   }, [selectedQuarterId, quarters]);
 
@@ -949,7 +1011,6 @@ export default function CEOReports() {
       const relevantAppraisals = getFilteredCommentsAppraisals(allAppraisals, allQuarters);
 
       const records = buildManagerCommentsRecords(allUsers, relevantAppraisals, {
-        selectedManager: selectedLineManager,
         onlyBelowOne: true
       });
       const firstKey = records.length > 0 ? `${records[0].serialNo}_${records[0].employeeId}` : '';
@@ -993,17 +1054,32 @@ export default function CEOReports() {
 
     let currentQuarter = activeQuarterData;
     let currentScorecards = scorecards;
+    let currentMetrics = activeQuarterMetrics;
     let freshQuartersList = quarters;
 
     try {
-      const [freshQRes, freshScRes] = await Promise.all([
-        api.get('/quarters').catch(() => null),
-        api.get('/scorecards').catch(() => api.get('/kpa/scorecard').catch(() => null))
-      ]);
+      const freshQRes = await api.get('/quarters').catch(() => null);
       if (freshQRes?.data?.data) {
         freshQuartersList = freshQRes.data.data;
         const found = freshQuartersList.find(q => q._id === selectedQuarterId);
         if (found) currentQuarter = found;
+      }
+
+      const qNumMatch = String(currentQuarter?.name || '').match(/Q([1-4])/i);
+      const qNum = qNumMatch ? parseInt(qNumMatch[1], 10) : null;
+      const targetYear = currentQuarter?.year || new Date().getFullYear();
+      const targetMonth = qNum ? qNum * 3 : null;
+
+      const [freshMRes, freshScRes] = await Promise.all([
+        targetMonth
+          ? api.get(`/company-metrics/${targetYear}/${targetMonth}`).catch(() => null)
+          : Promise.resolve(null),
+        api.get(`/quarterly-scorecards/${targetYear}`).catch(() => null)
+      ]);
+
+      if (freshMRes?.data?.data) {
+        currentMetrics = freshMRes.data.data;
+        setActiveQuarterMetrics(currentMetrics);
       }
       if (freshScRes?.data?.data) {
         currentScorecards = freshScRes.data.data;
@@ -1012,7 +1088,7 @@ export default function CEOReports() {
       console.warn("Could not re-verify lock status from server", err);
     }
 
-    const isActuallyLocked = checkIsQuarterLocked(currentQuarter, currentScorecards);
+    const isActuallyLocked = checkIsQuarterLocked(currentQuarter, currentScorecards, currentMetrics);
 
     if ((reportType === 'board' || reportType === 'awards') && !isActuallyLocked) {
       return setModal({
@@ -1026,12 +1102,18 @@ export default function CEOReports() {
     setExportingState({ key: reportType, format });
 
     try {
+      const qNumMatchForMetrics = String(currentQuarter?.name || '').match(/Q([1-4])/i);
+      const qMonthForMetrics = qNumMatchForMetrics ? parseInt(qNumMatchForMetrics[1], 10) * 3 : null;
+      const metricsUrl = qMonthForMetrics
+        ? `/company-metrics/${currentQuarter?.year || '2026'}/${qMonthForMetrics}`
+        : `/company-metrics/${currentQuarter?.year || '2026'}`;
+
       const [appRes, usersRes, metricsRes] = await Promise.all([
         api.get('/appraisals').catch(() => ({ data: { data: [] } })),
         api.get('/users').catch(() => ({ data: { data: [] } })),
         reportType === 'quarterly_performance' || reportType === 'manager_comments'
           ? Promise.resolve({ data: { data: null } })
-          : api.get(`/company-metrics/${currentQuarter?.year || '2026'}`).catch(() => ({ data: { data: null } }))
+          : api.get(metricsUrl).catch(() => ({ data: { data: null } }))
       ]);
 
       const allAppraisals = appRes.data?.data || [];
@@ -1041,6 +1123,7 @@ export default function CEOReports() {
       if (reportType === 'quarterly_performance') {
         const title = 'Employee Quarterly Performance Report';
         const reportYear =
+          (/^\d{4}$/.test(effectiveFilterYear) ? Number(effectiveFilterYear) : null) ||
           currentQuarter?.year ||
           (freshQuartersList || []).find((q) => q?._id === selectedQuarterId)?.year ||
           freshQuartersList?.[0]?.year ||
@@ -1129,21 +1212,13 @@ export default function CEOReports() {
         const totalStaff = allUsers.filter(u => u.employmentDetails?.isActive && u.security?.role !== 'CEO').length;
         const epCount = quarterAppraisals.filter(a => (a.calculatedResults?.finalIprfScore || 0) >= 1.3).length;
 
-        const estPayout = quarterAppraisals.reduce((sum, a) => {
-          const sal = a.employeeBaseSalary || 30000;
-          const iprf = a.calculatedResults?.finalIprfScore || 0;
-          const proRata = (a.employeeId?.employmentDetails?.prorateValue || 12) / 12;
-          const finalAw = (cpPct * iprf) * proRata;
-          return sum + (sal * (finalAw / 100));
-        }, 0);
-
         rows = [
           ['Final CP%', `${cpPct.toFixed(2)}%`, 'Board-approved KPA Scorecard result'],
           ['BSC Raw Score', `${bscRaw.toFixed(2)} / 100`, 'Sum of KPA weighted contributions'],
           ['Total Staff Covered', totalStaff.toString(), `STIP-eligible employees ${currentQuarter?.year || ''}`],
           ['EP-Rated Staff', `${epCount} Staff`, 'Exceeds Performance rating count'],
           ['CEO Approved Appraisals', quarterAppraisals.length.toString(), 'Completed appraisals for quarter'],
-          ['Estimated Gross Payout', `$${estPayout.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`, 'Subject to FSM income tax']
+          ['Estimated Gross Payout', 'Not Available', 'Subject to FSM income tax']
         ];
       }
 
@@ -1175,22 +1250,20 @@ export default function CEOReports() {
         quarterAppraisals.forEach(a => {
           const empId = a.employeeId?.employeeId || 'N/A';
           const empName = `${a.employeeId?.personalDetails?.firstName || ''} ${a.employeeId?.personalDetails?.lastName || ''}`.trim();
-          const sal = a.employeeBaseSalary || 30000;
           const iprf = a.calculatedResults?.finalIprfScore || 0;
           const proRata = (a.employeeId?.employmentDetails?.prorateValue || 12) / 12;
           const finalAward = (cpPct * iprf) * proRata;
-          const pay = sal * (finalAward / 100);
 
           rows.push([
             index++,
             empId,
             empName,
             a.employeeId?.companyCode || 'FSM',
-            `$${sal.toLocaleString()}`,
+            'Not Available',
             iprf.toFixed(2),
             proRata.toFixed(3),
             `${finalAward.toFixed(2)}%`,
-            `$${pay.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+            'Not Available'
           ]);
         });
       }
@@ -1409,13 +1482,12 @@ export default function CEOReports() {
         }
       }
 
-      // 9. Line Manager Comments & Criteria Breakdown Report (Below 1 Rating + Line Manager Filter + Annual Year Filter)
+      // 9. Line Manager Comments & Criteria Breakdown Report (Below 1 Rating + Annual Year Filter)
       if (reportType === 'manager_comments') {
         const periodLabel = checkedAnnualYear
           ? `Annual ${checkedAnnualYear}`
           : (currentQuarter?.name || '');
-        const mgrSuffix = selectedLineManager ? ` — ${selectedLineManager}` : '';
-        title = `Line Manager Comments & Criteria Breakdown (Below 1) — ${periodLabel}${mgrSuffix}`;
+        title = `Line Manager Comments & Criteria Breakdown (Below 1) — ${periodLabel}`;
         columns = [
           'S.No.',
           'Employee ID',
@@ -1435,7 +1507,6 @@ export default function CEOReports() {
 
         const filteredAppraisals = getFilteredCommentsAppraisals(allAppraisals, freshQuartersList);
         const commentRecords = buildManagerCommentsRecords(allUsers, filteredAppraisals, {
-          selectedManager: selectedLineManager,
           onlyBelowOne: true
         });
         rows = commentRecords.map((rec) => [
@@ -1517,7 +1588,6 @@ export default function CEOReports() {
         if (reportType === 'manager_comments') {
           const filteredAppraisals = getFilteredCommentsAppraisals(allAppraisals, freshQuartersList);
           const commentRecords = buildManagerCommentsRecords(allUsers, filteredAppraisals, {
-            selectedManager: selectedLineManager,
             onlyBelowOne: true
           });
           const pdfColumns = [
@@ -1659,7 +1729,7 @@ export default function CEOReports() {
     );
   }
 
-  const isLocked = checkIsQuarterLocked(activeQuarterData, scorecards);
+  const isLocked = checkIsQuarterLocked(activeQuarterData, scorecards, activeQuarterMetrics);
 
   const activeCommentRecord =
     commentsViewer.records.find(
@@ -1680,18 +1750,56 @@ export default function CEOReports() {
         <Info className="w-5 h-5 text-blue-600 shrink-0" />
         <div className="flex-grow">
           <span className="text-[13px] text-blue-900 font-medium block">
-            Select a reporting quarter to calculate metrics. Note: Board Summary and Award reports require the quarter scorecard to be locked first.
+            Select a reporting year and quarter to calculate metrics. Note: Board Summary and Award reports require the quarter scorecard to be locked first.
           </span>
         </div>
-        <select
-          value={selectedQuarterId}
-          onChange={(e) => setSelectedQuarterId(e.target.value)}
-          className="w-full sm:w-auto p-2.5 px-4 border border-blue-200 rounded-[8px] text-[13px] font-bold outline-none bg-white text-blue-900 focus:ring-2 focus:ring-blue-500/20 shadow-sm"
-        >
-          {quarters.length === 0 ? <option value="">No Quarters Found</option> : quarters.map(q => (
-            <option key={q._id} value={q._id}>{q.name} ({q.year})</option>
-          ))}
-        </select>
+        <div className="flex flex-wrap sm:flex-nowrap items-center gap-2 w-full sm:w-auto">
+          <select
+            value={isManualFilterYear ? 'Manual Entry' : selectedFilterYear}
+            onChange={(e) => {
+              if (e.target.value === 'Manual Entry') {
+                setIsManualFilterYear(true);
+                setSelectedFilterYear('');
+              } else {
+                setIsManualFilterYear(false);
+                setSelectedFilterYear(e.target.value);
+              }
+            }}
+            className="w-full sm:w-auto p-2.5 px-3 border border-blue-200 rounded-[8px] text-[13px] font-bold outline-none bg-white text-blue-900 focus:ring-2 focus:ring-blue-500/20 shadow-sm"
+          >
+            <option value="">All Years</option>
+            {topYearOptions.map((yr) => (
+              <option key={yr} value={String(yr)}>
+                {yr}{yr === currentCalendarYear ? ' (Current)' : ''}
+              </option>
+            ))}
+            <option value="Manual Entry">Enter Year...</option>
+          </select>
+
+          {isManualFilterYear && (
+            <input
+              type="number"
+              placeholder={`e.g. ${currentCalendarYear}`}
+              value={selectedFilterYear}
+              onChange={(e) => setSelectedFilterYear(e.target.value)}
+              className="w-28 p-2.5 px-3 border border-blue-200 rounded-[8px] text-[13px] font-bold outline-none bg-white text-blue-900 focus:ring-2 focus:ring-blue-500/20 shadow-sm"
+            />
+          )}
+
+          <select
+            value={selectedQuarterId}
+            onChange={(e) => setSelectedQuarterId(e.target.value)}
+            className="w-full sm:w-auto p-2.5 px-4 border border-blue-200 rounded-[8px] text-[13px] font-bold outline-none bg-white text-blue-900 focus:ring-2 focus:ring-blue-500/20 shadow-sm"
+          >
+            {filteredQuarters.length === 0 ? (
+              <option value="">{effectiveFilterYear ? `No Quarters (${effectiveFilterYear})` : 'No Quarters Found'}</option>
+            ) : (
+              filteredQuarters.map(q => (
+                <option key={q._id} value={q._id}>{q.name} ({q.year})</option>
+              ))
+            )}
+          </select>
+        </div>
       </div>
 
       {/* Reports Grid */}
@@ -2000,22 +2108,6 @@ export default function CEOReports() {
             </div>
 
             <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 space-y-3 mb-4">
-              <div>
-                <label className="text-[11px] font-bold text-slate-700 block uppercase tracking-wider mb-1">
-                  Filter by Line Manager:
-                </label>
-                <select
-                  value={selectedLineManager}
-                  onChange={(e) => setSelectedLineManager(e.target.value)}
-                  className="w-full p-2 border border-slate-300 rounded-lg text-xs font-semibold text-slate-800 bg-white focus:ring-2 focus:ring-blue-500 outline-none"
-                >
-                  <option value="">-- All Line Managers --</option>
-                  {lineManagers.map((mgr) => (
-                    <option key={mgr} value={mgr}>{mgr}</option>
-                  ))}
-                </select>
-              </div>
-
               <div>
                 <label className="text-[11px] font-bold text-slate-700 block uppercase tracking-wider mb-1">
                   Annual Report Year:

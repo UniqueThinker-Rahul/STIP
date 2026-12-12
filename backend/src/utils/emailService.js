@@ -300,3 +300,48 @@ exports.sendPasswordResetEmail = async ({ toEmail, adminName, resetUrl }) => {
     console.error('Error sending ICT Admin reset link email:', error);
   }
 };
+
+exports.sendDisciplinaryAlertEmail = async ({
+  toEmail,
+  recipientName,
+  subject,
+  heading,
+  introText,
+  rows = [],
+  calloutHtml = '',
+  ctaPath = ''
+}) => {
+  const rowsHtml = Array.isArray(rows) && rows.length > 0
+    ? `<table style="width: 100%; border-collapse: collapse; margin: 18px 0; background-color: #FAF8F4; border-radius: 8px; overflow: hidden;">
+        ${rows.map((r, i) => `
+          <tr>
+            <td style="padding: 10px 14px; ${i < rows.length - 1 ? 'border-bottom: 1px solid #E2DDD4;' : ''} width: 150px; color: #6b7280; font-weight: bold; font-size: 12px; text-transform: uppercase;">${r.label}</td>
+            <td style="padding: 10px 14px; ${i < rows.length - 1 ? 'border-bottom: 1px solid #E2DDD4;' : ''} color: #111827; font-size: 13px;">${r.value}</td>
+          </tr>
+        `).join('')}
+      </table>`
+    : '';
+
+  const content = `
+    <p>${introText}</p>
+    ${rowsHtml}
+    ${calloutHtml || ''}
+    <p>Please log in to the STIP Portal to review the case details and take any required action.</p>
+  `;
+
+  const targetUrl = ctaPath
+    ? `${PORTAL_BASE_URL}${ctaPath.startsWith('/') ? ctaPath : `/${ctaPath}`}`
+    : PORTAL_BASE_URL;
+
+  try {
+    const { transporter, fromLine } = await createDynamicTransporter();
+    return await transporter.sendMail({
+      from: fromLine,
+      to: toEmail,
+      subject,
+      html: createHTMLTemplate(heading || subject, recipientName || 'Team Member', content, targetUrl)
+    });
+  } catch (error) {
+    console.error('Error sending Disciplinary Alert email:', error.message || error);
+  }
+};

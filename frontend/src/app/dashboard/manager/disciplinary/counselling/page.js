@@ -56,24 +56,73 @@ const ESCALATION_OFFENCES = [
   { text: "40. Failure of security directives; failure to safeguard sensitive information", actions: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], range: "R → D" }
 ];
 
-function ActionInfoTooltip({ text }) {
-  const [show, setShow] = useState(false);
+function TooltipBadge({ text, size = 'sm', maxWidth = 240 }) {
+  const [coords, setCoords] = useState(null);
+  const btnRef = useRef(null);
+
+  const handleMouseEnter = () => {
+    if (!btnRef.current) return;
+    const rect = btnRef.current.getBoundingClientRect();
+    const tooltipWidth = maxWidth;
+    const margin = 12;
+
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const showAbove = spaceBelow < 100;
+
+    let left = rect.left - 8;
+    if (left + tooltipWidth > window.innerWidth - margin) {
+      left = rect.right - tooltipWidth + 8;
+    }
+    if (left < margin) {
+      left = margin;
+    }
+
+    const arrowLeft = Math.max(10, Math.min(tooltipWidth - 18, rect.left + rect.width / 2 - left - 4));
+
+    setCoords({
+      top: showAbove ? rect.top - 8 : rect.bottom + 8,
+      left,
+      showAbove,
+      arrowLeft,
+      width: tooltipWidth
+    });
+  };
+
+  const sizeClass = size === 'lg' ? 'w-5 h-5 text-[11px]' : 'w-4 h-4 text-[10px]';
 
   return (
     <span
-      className="relative inline-flex items-center ml-1"
-      onMouseEnter={() => setShow(true)}
-      onMouseLeave={() => setShow(false)}
+      className="relative inline-flex items-center"
+      onMouseEnter={handleMouseEnter}
+      onMouseLeave={() => setCoords(null)}
     >
-      <span
-        className="w-3.5 h-3.5 rounded-full bg-slate-200 text-slate-600 text-[9px] font-bold inline-flex items-center justify-center cursor-help select-none"
-        aria-label={text}
+      <button
+        ref={btnRef}
+        type="button"
+        tabIndex={-1}
+        className={`${sizeClass} rounded-full bg-[#0D2B55] text-[#E7C96A] font-serif font-bold italic inline-flex items-center justify-center cursor-help shrink-0 shadow-xs hover:brightness-125 transition-all select-none`}
+        aria-label="Info"
       >
         i
-      </span>
-      {show && (
-        <span className="absolute bottom-full left-1/2 -translate-x-1/2 mb-1.5 z-50 w-56 px-2.5 py-1.5 bg-[#0f172a] text-white text-[11px] font-normal rounded-md shadow-lg pointer-events-none whitespace-normal text-left">
-          {text}
+      </button>
+      {coords && (
+        <span
+          className="fixed z-[99999] pointer-events-none px-3.5 py-2.5 bg-[#0D2B55] text-white text-[12px] leading-snug font-normal rounded-xl shadow-xl border border-[#1e3a5f]/50 whitespace-normal text-left"
+          style={{
+            top: coords.top,
+            left: coords.left,
+            width: `${coords.width}px`,
+            transform: coords.showAbove ? 'translateY(-100%)' : 'none',
+            filter: 'drop-shadow(0 8px 18px rgba(0,0,0,0.32))'
+          }}
+        >
+          <span
+            className={`absolute w-2.5 h-2.5 bg-[#0D2B55] rotate-45 ${
+              coords.showAbove ? '-bottom-1' : '-top-1'
+            }`}
+            style={{ left: `${coords.arrowLeft}px` }}
+          />
+          <span className="relative z-10 block text-left font-normal">{text}</span>
         </span>
       )}
     </span>
@@ -305,132 +354,162 @@ export default function Counselling() {
   };
 
   return (
-    <div className="min-h-screen bg-gray-50 p-6 font-sans text-gray-800">
-      <div className="flex justify-between items-start mb-6">
+    <div className="min-h-screen bg-[#F5F3EE] p-6 sm:p-8 font-sans text-slate-800 pb-24">
+      <div className="flex justify-between items-start mb-5 flex-wrap gap-4">
         <div>
-          <h1 className="text-2xl font-bold flex items-center gap-2 text-[#0f172a]">
-            Counselling <Info size={18} className="text-gray-400 cursor-pointer" />
-          </h1>
-          <p className="text-sm text-gray-500">The informal first step — counsel and record before any formal case</p>
+          <div className="flex items-center gap-2.5">
+            <h1 className="text-[26px] font-bold text-[#0D2B55] tracking-tight">
+              Counselling
+            </h1>
+            <TooltipBadge
+              size="lg"
+              maxWidth={260}
+              text="The informal first step: record a counselling chat before any formal case. Can be escalated later."
+            />
+          </div>
+          <p className="text-[13px] text-[#7C746C] mt-1 font-normal">
+            The informal first step — counsel and record before any formal case
+          </p>
         </div>
         <button
+          type="button"
           onClick={() => setIsModalOpen(true)}
-          className="bg-[#0f172a] text-white px-4 py-2 rounded-md text-sm font-semibold flex items-center gap-2 hover:bg-gray-800 transition-colors shadow-sm"
+          className="bg-[#0D2B55] hover:bg-[#153B70] text-white px-4 py-2 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-colors shadow-sm cursor-pointer"
         >
           + Log counselling
         </button>
       </div>
 
-      {showInfoBox && (
-        <div className="bg-[#f8fafc] border border-gray-200 rounded-lg p-4 mb-8 relative shadow-sm">
-          <div className="flex items-center justify-between mb-3">
-            <div className="flex items-center gap-3">
-              <div className="bg-blue-100 text-blue-600 rounded-md p-1.5"><Info size={16} /></div>
-              <h2 className="font-semibold text-gray-800 text-sm">How Counselling works</h2>
-              <span className="bg-blue-100 text-blue-700 text-[11px] px-2 py-0.5 rounded-full font-bold uppercase tracking-wide">Line Manager</span>
-            </div>
-            <button onClick={() => setShowInfoBox(false)} className="text-sm text-gray-500 hover:text-gray-800 font-medium">Hide</button>
+      {/* How Counselling works card */}
+      <div className="bg-[#FAF8F4] border border-[#E2DDD4] border-l-4 border-l-[#C9A84C] rounded-xl px-5 py-4 mb-6 shadow-xs">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2.5">
+            <span className="w-4 h-4 rounded-[4px] bg-[#3B82F6] text-white text-[10px] font-bold flex items-center justify-center">
+              i
+            </span>
+            <h2 className="font-bold text-[#0D2B55] text-[14px]">How Counselling works</h2>
+            <span className="bg-[#DBEAFE] text-[#1E40AF] text-[10px] font-bold px-2.5 py-0.5 rounded-full">
+              Line Manager
+            </span>
           </div>
-          <ul className="text-sm text-gray-600 space-y-2 list-disc pl-5">
+          <button
+            type="button"
+            onClick={() => setShowInfoBox(!showInfoBox)}
+            className="text-[12px] text-[#7C746C] hover:text-[#0D2B55] font-semibold transition-colors cursor-pointer"
+          >
+            {showInfoBox ? 'Hide' : 'Show'}
+          </button>
+        </div>
+        {showInfoBox && (
+          <ul className="mt-3.5 space-y-2 text-[12.5px] text-[#5A524C] list-disc pl-5 leading-relaxed">
             <li>The first, informal step — before any formal case. When a performance or conduct problem first appears, counsel the employee and log it here.</li>
             <li>Record what the issue was, what was discussed, and the outcome: Resolved (no further action), Verbal admonishment (oral warning kept on file), or Escalate to a formal case.</li>
             <li>Escalating carries the counselling notes into the new case, and can include more than one offence — each with its own range and recommendation. HR, Executives and the CEO can see this log.</li>
-            <li>The record is kept on the employee's file. If the same employee reoffends, the earlier counselling is flagged when you raise a new case, supporting escalation.</li>
+            <li>The record is kept on the employee&apos;s file: if the same employee reoffends, the earlier counselling is flagged when you raise a new case, supporting escalation.</li>
           </ul>
-        </div>
-      )}
+        )}
+      </div>
 
       {isLoadingCounsellings || isLoadingEmployees ? (
-        <div className="flex flex-col items-center justify-center py-20 text-center">
-          <Loader2 className="animate-spin text-gray-400 mb-2" size={24} />
-          <p className="text-sm text-gray-500">Loading records...</p>
+        <div className="bg-white border border-[#E2DDD4] rounded-xl shadow-xs flex flex-col items-center justify-center py-14 text-center mb-6">
+          <Loader2 className="animate-spin text-[#0D2B55] mb-2" size={24} />
+          <p className="text-xs text-[#7C746C]">Loading records...</p>
         </div>
       ) : counsellings.length === 0 ? (
-        <div className="flex flex-col items-center justify-center py-20 text-center">
-          <p className="text-sm text-gray-500">No counselling recorded yet. Log the informal step here before raising a case.</p>
+        <div className="bg-white border border-[#E2DDD4] rounded-xl shadow-xs py-10 px-6 text-center mb-6">
+          <p className="text-xs text-[#7C746C]">No counselling recorded yet. Log the informal step here before raising a case.</p>
         </div>
       ) : (
-        <div className="bg-white border border-gray-200 rounded-lg shadow-sm overflow-hidden mb-6">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm whitespace-nowrap">
-              <thead className="bg-gray-50 border-b border-gray-200 text-[11px] font-bold text-gray-500 uppercase tracking-wider">
+        <div className="bg-white border border-[#E2DDD4] rounded-xl shadow-xs overflow-visible mb-6">
+          <div className="overflow-x-auto overflow-y-visible">
+            <table className="w-full text-left text-xs whitespace-nowrap border-collapse">
+              <thead className="bg-[#0D2B55] text-[#E7C96A] text-[11px] font-bold uppercase tracking-wider">
                 <tr>
-                  <th className="px-4 py-3.5">Ref</th>
-                  <th className="px-4 py-3.5">Employee</th>
-                  <th className="px-4 py-3.5">Issue</th>
-                  <th className="px-4 py-3.5">Date</th>
-                  <th className="px-4 py-3.5">Outcome</th>
-                  <th className="px-4 py-3.5 text-right">Manage</th>
+                  <th className="px-5 py-3.5 rounded-tl-[11px]">REF</th>
+                  <th className="px-5 py-3.5">EMPLOYEE</th>
+                  <th className="px-5 py-3.5">ISSUE</th>
+                  <th className="px-5 py-3.5">DATE</th>
+                  <th className="px-5 py-3.5">OUTCOME</th>
+                  <th className="px-5 py-3.5 text-right rounded-tr-[11px]">MANAGE</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-100">
+              <tbody className="divide-y divide-[#F0EDE6]">
                 {counsellings.map((c, index) => {
                   const empDisplay = getEmployeeDisplay(c.employeeId);
                   const refLabel = c.refCode || `CN-${2001 + index}`;
                   return (
-                    <tr key={c._id} className="hover:bg-gray-50 transition-colors group">
-                      <td className="px-4 py-4 font-semibold text-xs text-gray-700">
+                    <tr key={c._id} className="hover:bg-[#FAF8F4]/50 transition-colors group">
+                      <td className="px-5 py-4 font-bold text-xs text-[#0D2B55]">
                         {refLabel}
                       </td>
-                      <td className="px-4 py-4">
-                        <div className="font-bold text-[#0f172a]">{empDisplay.name}</div>
-                        <div className="text-xs text-gray-500">{empDisplay.title}</div>
+                      <td className="px-5 py-4">
+                        <div className="font-bold text-slate-900 text-xs">{empDisplay.name}</div>
+                        <div className="text-[11px] text-[#8C827A] mt-0.5">{empDisplay.title}</div>
                       </td>
-                      <td className="px-4 py-4 text-xs text-gray-600 max-w-[200px] truncate" title={c.issue}>
+                      <td className="px-5 py-4 text-xs text-slate-700 max-w-[260px] truncate" title={c.issue}>
                         {c.issue}
                       </td>
-                      <td className="px-4 py-4 font-medium text-xs text-gray-700">
+                      <td className="px-5 py-4 font-medium text-xs text-slate-700">
                         {new Date(c.date).toISOString().split('T')[0]}
                       </td>
-                      <td className="px-4 py-4">
+                      <td className="px-5 py-4">
                         {c.isEscalated ? (
                           <div className="inline-flex flex-col gap-1">
-                            <span className="px-2 py-0.5 rounded text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-200 w-fit">
+                            <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#FEF3C7] text-[#B45309] border border-[#FDE68A] w-fit">
                               Escalated
                             </span>
                             {c.escalatedCaseId && (
-                              <span className="text-[11px] text-gray-500">→ {c.escalatedCaseId}</span>
+                              <span className="text-[11px] text-[#7C746C]">→ {c.escalatedCaseId}</span>
                             )}
                           </div>
                         ) : (
-                          <span className={`px-2.5 py-1 rounded-md text-[11px] font-bold shadow-sm border ${c.outcome === 'Resolved' ? 'bg-green-50 text-green-700 border-green-200' :
-                            c.outcome === 'Verbal admonishment' ? 'bg-yellow-50 text-yellow-700 border-yellow-200' :
-                              c.outcome === 'Referred to EAP' ? 'bg-blue-50 text-blue-700 border-blue-200' :
-                                'bg-gray-100 text-gray-700 border-gray-200'
+                          <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${c.outcome === 'Resolved' ? 'bg-[#DCFCE7] text-[#15803D] border-[#BBF7D0]' :
+                            c.outcome === 'Verbal admonishment' ? 'bg-[#FEF3C7] text-[#B45309] border-[#FDE68A]' :
+                              c.outcome === 'Referred to EAP' ? 'bg-[#DBEAFE] text-[#1E40AF] border-[#BFDBFE]' :
+                                'bg-slate-100 text-slate-700 border-slate-200'
                             }`}>
                             {c.outcome}
                           </span>
                         )}
                       </td>
-                      <td className="px-4 py-4 text-right">
+                      <td className="px-5 py-4 text-right">
                         {c.isEscalated ? (
-                          <span className="text-xs italic text-gray-400">Turned into a formal case</span>
+                          <span className="text-xs italic text-[#8C827A]">Turned into a formal case</span>
                         ) : (
                           <div className="inline-flex items-center gap-2 justify-end">
                             <button
                               type="button"
                               onClick={() => openEscalateModal(c)}
-                              className="inline-flex items-center text-[11px] font-semibold text-[#0f172a] border border-gray-300 bg-white px-2.5 py-1 rounded hover:bg-gray-50 cursor-pointer"
+                              className="inline-flex items-center text-xs font-bold text-white bg-[#0D2B55] hover:bg-[#153B70] px-3.5 py-1.5 rounded-lg shadow-xs transition-colors cursor-pointer"
                             >
                               Escalate
-                              <ActionInfoTooltip text="Turn this counselling record into a formal case" />
                             </button>
+                            <TooltipBadge
+                              maxWidth={250}
+                              text="Turn this counselling record into a formal case."
+                            />
                             <button
                               type="button"
                               onClick={() => openEditModal(c)}
-                              className="inline-flex items-center text-[11px] font-semibold text-gray-700 border border-gray-300 bg-white px-2.5 py-1 rounded hover:bg-gray-50 cursor-pointer"
+                              className="inline-flex items-center text-xs font-semibold text-slate-700 border border-[#D5CEBF] bg-white hover:bg-slate-50 px-3 py-1.5 rounded-lg shadow-2xs transition-colors cursor-pointer"
                             >
                               Edit
-                              <ActionInfoTooltip text="Edit this record" />
                             </button>
+                            <TooltipBadge
+                              maxWidth={160}
+                              text="Edit this record."
+                            />
                             <button
                               type="button"
                               onClick={() => handleDeleteCounselling(c)}
-                              className="inline-flex items-center text-[11px] font-semibold text-red-700 border border-red-200 bg-red-50/60 px-2.5 py-1 rounded hover:bg-red-100/60 cursor-pointer"
+                              className="inline-flex items-center text-xs font-semibold text-[#DC2626] border border-[#FECACA] bg-[#FEF2F2] hover:bg-[#FEE2E2] px-3 py-1.5 rounded-lg shadow-2xs transition-colors cursor-pointer"
                             >
                               Delete
-                              <ActionInfoTooltip text="Permanently delete this audit record" />
                             </button>
+                            <TooltipBadge
+                              maxWidth={240}
+                              text="Permanently delete this draft case."
+                            />
                           </div>
                         )}
                       </td>
@@ -444,37 +523,37 @@ export default function Counselling() {
       )}
 
       {isModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
-          <div className="bg-white rounded-lg shadow-xl w-full max-w-[600px] flex flex-col font-sans">
-            <div className="p-5 border-b border-gray-100 flex items-center justify-between">
-              <h3 className="font-bold text-[#0f172a] text-lg">Log Counselling</h3>
-              <button onClick={() => setIsModalOpen(false)} className="text-gray-400 hover:text-gray-700 transition-colors">
-                <X size={20} strokeWidth={2.5} />
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
+          <div className="bg-white rounded-xl shadow-2xl w-full max-w-[600px] flex flex-col font-sans overflow-hidden">
+            <div className="px-6 py-4 border-b border-[#E2DDD4] bg-[#FAF8F4] flex items-center justify-between">
+              <h3 className="font-bold text-[#0D2B55] text-base">Log Counselling</h3>
+              <button type="button" onClick={() => setIsModalOpen(false)} className="text-slate-400 hover:text-slate-700 transition-colors cursor-pointer">
+                <X size={18} strokeWidth={2.5} />
               </button>
             </div>
 
             <div className="p-6 space-y-5">
               <div className="relative" ref={dropdownRef}>
-                <label className="block text-sm font-semibold text-gray-700 mb-1.5">Employee <span className="text-red-500">*</span></label>
+                <label className="block text-xs font-bold text-[#0D2B55] mb-1.5">Employee <span className="text-red-500">*</span></label>
                 <div
-                  className="w-full border border-gray-300 rounded-md p-2.5 flex items-center justify-between cursor-pointer hover:border-gray-400 bg-white transition-colors shadow-sm"
+                  className="w-full border border-[#D5CEBF] rounded-lg p-2.5 flex items-center justify-between cursor-pointer hover:border-[#0D2B55] bg-white transition-colors shadow-2xs"
                   onClick={() => !isLoadingEmployees && setIsEmployeeDropdownOpen(!isEmployeeDropdownOpen)}
                 >
-                  <span className={selectedEmployee ? 'text-gray-800 font-medium text-sm' : 'text-gray-500 text-sm'}>
+                  <span className={selectedEmployee ? 'text-slate-800 font-medium text-xs' : 'text-slate-400 text-xs'}>
                     {isLoadingEmployees ? 'Loading...' : (selectedEmployee ? selectedEmployee.name : '— Select employee —')}
                   </span>
-                  <ChevronDown size={16} className="text-gray-500" />
+                  <ChevronDown size={15} className="text-slate-500" />
                 </div>
 
                 {isEmployeeDropdownOpen && !isLoadingEmployees && (
-                  <div className="absolute z-10 w-full mt-1 bg-white border border-gray-300 rounded-md shadow-lg max-h-56 overflow-y-auto">
-                    <div className="p-2.5 hover:bg-gray-50 cursor-pointer text-gray-500 border-b text-sm" onClick={() => { setSelectedEmployee(null); setIsEmployeeDropdownOpen(false); }}>
+                  <div className="absolute z-10 w-full mt-1 bg-white border border-[#D5CEBF] rounded-lg shadow-lg max-h-56 overflow-y-auto">
+                    <div className="p-2.5 hover:bg-[#FAF8F4] cursor-pointer text-slate-500 border-b border-[#F0EDE6] text-xs" onClick={() => { setSelectedEmployee(null); setIsEmployeeDropdownOpen(false); }}>
                       — Select employee —
                     </div>
                     {employees.map((emp) => (
                       <div
                         key={emp._id}
-                        className={`p-2.5 flex items-center cursor-pointer text-sm hover:bg-gray-100 ${selectedEmployee?._id === emp._id ? 'bg-[#f8fafc] font-medium text-[#0f172a]' : 'text-gray-700'}`}
+                        className={`p-2.5 flex items-center cursor-pointer text-xs hover:bg-[#FAF8F4] ${selectedEmployee?._id === emp._id ? 'bg-[#FAF8F4] font-semibold text-[#0D2B55]' : 'text-slate-700'}`}
                         onClick={() => { setSelectedEmployee(emp); setIsEmployeeDropdownOpen(false); }}
                       >
                         {emp.openCasesCount > 0 ? (
@@ -483,7 +562,7 @@ export default function Counselling() {
                           <div className="w-2 h-2 mr-2.5 flex-shrink-0"></div>
                         )}
                         <span>
-                          {emp.name} <span className="text-gray-500">— {emp.jobTitle}</span> {emp.openCasesCount > 0 && <span className="font-medium">({emp.openCasesCount} open case{emp.openCasesCount > 1 ? 's' : ''})</span>}
+                          {emp.name} <span className="text-[#8C827A]">— {emp.jobTitle}</span> {emp.openCasesCount > 0 && <span className="font-medium">({emp.openCasesCount} open case{emp.openCasesCount > 1 ? 's' : ''})</span>}
                         </span>
                       </div>
                     ))}
@@ -492,21 +571,21 @@ export default function Counselling() {
               </div>
 
               <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-1.5">Issue / concern</label>
+                <label className="block text-xs font-bold text-[#0D2B55] mb-1.5">Issue / concern</label>
                 <input
                   type="text"
                   placeholder="What performance or conduct problem occurred..."
-                  className="w-full border border-gray-300 rounded-md p-2.5 text-sm focus:ring-blue-500 focus:border-blue-500 shadow-sm"
+                  className="w-full border border-[#D5CEBF] rounded-lg p-2.5 text-xs focus:outline-none focus:border-[#0D2B55] focus:ring-1 focus:ring-[#0D2B55] shadow-2xs"
                   value={issue}
                   onChange={(e) => setIssue(e.target.value)}
                 />
               </div>
 
               <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-1.5">What was discussed</label>
+                <label className="block text-xs font-bold text-[#0D2B55] mb-1.5">What was discussed</label>
                 <textarea
                   placeholder="The counselling conversation, and any agreement reached..."
-                  className="w-full border border-gray-300 rounded-md p-2.5 text-sm focus:ring-blue-500 focus:border-blue-500 min-h-[100px] resize-y shadow-sm"
+                  className="w-full border border-[#D5CEBF] rounded-lg p-2.5 text-xs focus:outline-none focus:border-[#0D2B55] focus:ring-1 focus:ring-[#0D2B55] min-h-[100px] resize-y shadow-2xs"
                   value={discussed}
                   onChange={(e) => setDiscussed(e.target.value)}
                 ></textarea>
@@ -514,9 +593,9 @@ export default function Counselling() {
 
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-sm font-semibold text-gray-700 mb-1.5">Outcome</label>
+                  <label className="block text-xs font-bold text-[#0D2B55] mb-1.5">Outcome</label>
                   <select
-                    className="w-full border border-gray-300 rounded-md p-2.5 text-sm focus:ring-blue-500 focus:border-blue-500 bg-white shadow-sm cursor-pointer"
+                    className="w-full border border-[#D5CEBF] rounded-lg p-2.5 text-xs focus:outline-none focus:border-[#0D2B55] bg-white shadow-2xs cursor-pointer"
                     value={outcome}
                     onChange={(e) => setOutcome(e.target.value)}
                   >
@@ -527,34 +606,36 @@ export default function Counselling() {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-sm font-semibold text-gray-700 mb-1.5">Date</label>
+                  <label className="block text-xs font-bold text-[#0D2B55] mb-1.5">Date</label>
                   <input
                     type="date"
-                    className="w-full border border-gray-300 rounded-md p-2.5 text-sm focus:ring-blue-500 focus:border-blue-500 shadow-sm cursor-pointer"
+                    className="w-full border border-[#D5CEBF] rounded-lg p-2.5 text-xs focus:outline-none focus:border-[#0D2B55] shadow-2xs cursor-pointer"
                     value={date}
                     onChange={(e) => setDate(e.target.value)}
                   />
                 </div>
               </div>
 
-              <p className="text-xs text-gray-500 pt-2">
-                To take this further, save it and use "Escalate" to raise a formal case — the notes carry forward.
+              <p className="text-[11px] text-[#7C746C] pt-1">
+                To take this further, save it and use &ldquo;Escalate&rdquo; to raise a formal case — the notes carry forward.
               </p>
             </div>
 
-            <div className="p-5 border-t border-gray-100 flex justify-end gap-3 bg-gray-50 rounded-b-lg">
+            <div className="px-6 py-4 border-t border-[#E2DDD4] flex justify-end gap-2.5 bg-[#FAF8F4]">
               <button
+                type="button"
                 onClick={() => setIsModalOpen(false)}
-                className="px-4 py-2 text-sm font-semibold text-gray-600 hover:text-gray-800 transition-colors"
+                className="px-4 py-2 text-xs font-semibold text-slate-700 bg-white border border-[#D5CEBF] hover:bg-slate-50 rounded-lg transition-colors cursor-pointer"
               >
                 Cancel
               </button>
               <button
+                type="button"
                 onClick={handleSave}
                 disabled={isSubmitting}
-                className="px-6 py-2 rounded-md text-sm font-semibold text-white bg-[#0f172a] hover:bg-gray-800 shadow-sm transition-colors flex items-center gap-2 disabled:opacity-50"
+                className="px-5 py-2 rounded-lg text-xs font-bold text-white bg-[#0D2B55] hover:bg-[#153B70] shadow-xs transition-colors flex items-center gap-2 disabled:opacity-50 cursor-pointer"
               >
-                {isSubmitting ? <Loader2 size={16} className="animate-spin" /> : null} Save
+                {isSubmitting ? <Loader2 size={14} className="animate-spin" /> : null} Save
               </button>
             </div>
           </div>
@@ -563,39 +644,39 @@ export default function Counselling() {
 
       {/* Edit Counselling Modal */}
       {editingRecord && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
-          <div className="bg-white rounded-lg shadow-xl w-full max-w-[560px] flex flex-col font-sans">
-            <div className="p-5 border-b border-gray-100 flex items-center justify-between">
-              <h3 className="font-bold text-[#0f172a] text-lg">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
+          <div className="bg-white rounded-xl shadow-2xl w-full max-w-[560px] flex flex-col font-sans overflow-hidden">
+            <div className="px-6 py-4 border-b border-[#E2DDD4] bg-[#FAF8F4] flex items-center justify-between">
+              <h3 className="font-bold text-[#0D2B55] text-base">
                 Edit {editingRecord.refCode || 'Counselling Record'}
               </h3>
-              <button onClick={() => setEditingRecord(null)} className="text-gray-400 hover:text-gray-700 transition-colors cursor-pointer">
-                <X size={20} strokeWidth={2.5} />
+              <button type="button" onClick={() => setEditingRecord(null)} className="text-slate-400 hover:text-slate-700 transition-colors cursor-pointer">
+                <X size={18} strokeWidth={2.5} />
               </button>
             </div>
 
             <div className="p-6 space-y-4">
               <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-1">Employee</label>
-                <div className="w-full border border-gray-200 bg-gray-50 rounded-md p-2.5 text-sm text-gray-700">
+                <label className="block text-xs font-bold text-[#0D2B55] mb-1">Employee</label>
+                <div className="w-full border border-[#E2DDD4] bg-[#FAF8F4] rounded-lg p-2.5 text-xs text-slate-700 font-medium">
                   {getEmployeeDisplay(editingRecord.employeeId).name} — {getEmployeeDisplay(editingRecord.employeeId).title}
                 </div>
               </div>
 
               <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-1">Issue / concern</label>
+                <label className="block text-xs font-bold text-[#0D2B55] mb-1">Issue / concern</label>
                 <input
                   type="text"
-                  className="w-full border border-gray-300 rounded-md p-2.5 text-sm"
+                  className="w-full border border-[#D5CEBF] rounded-lg p-2.5 text-xs focus:outline-none focus:border-[#0D2B55]"
                   value={editIssue}
                   onChange={(e) => setEditIssue(e.target.value)}
                 />
               </div>
 
               <div>
-                <label className="block text-sm font-semibold text-gray-700 mb-1">What was discussed</label>
+                <label className="block text-xs font-bold text-[#0D2B55] mb-1">What was discussed</label>
                 <textarea
-                  className="w-full border border-gray-300 rounded-md p-2.5 text-sm min-h-[90px]"
+                  className="w-full border border-[#D5CEBF] rounded-lg p-2.5 text-xs min-h-[90px] focus:outline-none focus:border-[#0D2B55]"
                   value={editDiscussed}
                   onChange={(e) => setEditDiscussed(e.target.value)}
                 />
@@ -603,9 +684,9 @@ export default function Counselling() {
 
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-sm font-semibold text-gray-700 mb-1">Outcome</label>
+                  <label className="block text-xs font-bold text-[#0D2B55] mb-1">Outcome</label>
                   <select
-                    className="w-full border border-gray-300 rounded-md p-2.5 text-sm bg-white"
+                    className="w-full border border-[#D5CEBF] rounded-lg p-2.5 text-xs bg-white focus:outline-none focus:border-[#0D2B55]"
                     value={editOutcome}
                     onChange={(e) => setEditOutcome(e.target.value)}
                   >
@@ -616,10 +697,10 @@ export default function Counselling() {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-sm font-semibold text-gray-700 mb-1">Date</label>
+                  <label className="block text-xs font-bold text-[#0D2B55] mb-1">Date</label>
                   <input
                     type="date"
-                    className="w-full border border-gray-300 rounded-md p-2.5 text-sm"
+                    className="w-full border border-[#D5CEBF] rounded-lg p-2.5 text-xs focus:outline-none focus:border-[#0D2B55]"
                     value={editDate}
                     onChange={(e) => setEditDate(e.target.value)}
                   />
@@ -627,11 +708,11 @@ export default function Counselling() {
               </div>
             </div>
 
-            <div className="p-5 border-t border-gray-100 flex justify-end gap-3 bg-gray-50 rounded-b-lg">
+            <div className="px-6 py-4 border-t border-[#E2DDD4] flex justify-end gap-2.5 bg-[#FAF8F4]">
               <button
                 type="button"
                 onClick={() => setEditingRecord(null)}
-                className="px-4 py-2 text-sm font-semibold text-gray-600 hover:text-gray-800 cursor-pointer"
+                className="px-4 py-2 text-xs font-semibold text-slate-700 bg-white border border-[#D5CEBF] hover:bg-slate-50 rounded-lg cursor-pointer"
               >
                 Cancel
               </button>
@@ -639,9 +720,9 @@ export default function Counselling() {
                 type="button"
                 onClick={handleSaveEdit}
                 disabled={isUpdatingRecord}
-                className="px-5 py-2 rounded-md text-sm font-semibold text-white bg-[#0f172a] hover:bg-gray-800 flex items-center gap-2 disabled:opacity-50 cursor-pointer"
+                className="px-5 py-2 rounded-lg text-xs font-bold text-white bg-[#0D2B55] hover:bg-[#153B70] flex items-center gap-2 disabled:opacity-50 cursor-pointer"
               >
-                {isUpdatingRecord ? <Loader2 size={15} className="animate-spin" /> : null}
+                {isUpdatingRecord ? <Loader2 size={14} className="animate-spin" /> : null}
                 Save changes
               </button>
             </div>
@@ -651,36 +732,36 @@ export default function Counselling() {
 
       {/* Escalate Counselling to Formal Case Modal */}
       {escalatingRecord && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
-          <div className="bg-white rounded-lg shadow-xl w-full max-w-[600px] flex flex-col font-sans max-h-[90vh] overflow-y-auto">
-            <div className="p-5 border-b border-gray-100 flex items-center justify-between">
-              <h3 className="font-bold text-[#0f172a] text-lg">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
+          <div className="bg-white rounded-xl shadow-2xl w-full max-w-[600px] flex flex-col font-sans max-h-[90vh] overflow-hidden">
+            <div className="px-6 py-4 border-b border-[#E2DDD4] bg-[#FAF8F4] flex items-center justify-between shrink-0">
+              <h3 className="font-bold text-[#0D2B55] text-base">
                 Escalate {escalatingRecord.refCode || 'CN-2001'} to a formal case
               </h3>
-              <button onClick={() => setEscalatingRecord(null)} className="text-gray-400 hover:text-gray-700 transition-colors cursor-pointer">
-                <X size={20} strokeWidth={2.5} />
+              <button type="button" onClick={() => setEscalatingRecord(null)} className="text-slate-400 hover:text-slate-700 transition-colors cursor-pointer">
+                <X size={18} strokeWidth={2.5} />
               </button>
             </div>
 
-            <div className="p-6 space-y-5">
-              <div className="bg-gray-50 border border-gray-200 rounded-md p-3">
-                <div className="text-[10px] font-bold text-gray-500 uppercase tracking-wider">
+            <div className="p-6 space-y-5 overflow-y-auto flex-1">
+              <div className="bg-[#FAF8F4] border border-[#E2DDD4] rounded-lg p-3.5">
+                <div className="text-[10px] font-bold text-[#7C746C] uppercase tracking-wider">
                   CARRYING FORWARD FROM COUNSELLING
                 </div>
-                <div className="text-xs font-semibold text-[#0f172a] mt-1">
+                <div className="text-xs font-semibold text-[#0D2B55] mt-1">
                   {getEmployeeDisplay(escalatingRecord.employeeId).name} • {escalatingRecord.issue}
                 </div>
               </div>
 
               <div>
                 <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-bold text-gray-800">
-                    Offences <span className="font-normal text-gray-500">(a single incident may involve more than one)</span>
+                  <span className="text-xs font-bold text-[#0D2B55]">
+                    Offences <span className="font-normal text-[#7C746C]">(a single incident may involve more than one)</span>
                   </span>
                   <button
                     type="button"
                     onClick={handleAddEscalateOffence}
-                    className="inline-flex items-center gap-1 text-xs font-semibold text-gray-700 border border-gray-300 bg-white px-2.5 py-1 rounded hover:bg-gray-50 cursor-pointer"
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-slate-700 border border-[#D5CEBF] bg-white px-2.5 py-1 rounded-md hover:bg-slate-50 cursor-pointer"
                   >
                     <Plus size={13} /> Add offence
                   </button>
@@ -690,13 +771,13 @@ export default function Counselling() {
                   {escalateOffences.map((off, idx) => {
                     const matched = ESCALATION_OFFENCES.find(o => o.text === off.offence);
                     return (
-                      <div key={off.id} className="border border-gray-200 rounded-md p-3.5 bg-white space-y-3">
-                        <div className="text-xs font-bold text-[#0f172a]">Offence {idx + 1}</div>
+                      <div key={off.id} className="border border-[#E2DDD4] rounded-lg p-3.5 bg-white space-y-3">
+                        <div className="text-xs font-bold text-[#0D2B55]">Offence {idx + 1}</div>
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                           <div>
-                            <label className="block text-xs font-semibold text-gray-600 mb-1">Offence</label>
+                            <label className="block text-xs font-semibold text-slate-600 mb-1">Offence</label>
                             <select
-                              className="w-full border border-gray-300 rounded-md p-2 text-xs bg-white"
+                              className="w-full border border-[#D5CEBF] rounded-lg p-2 text-xs bg-white focus:outline-none focus:border-[#0D2B55]"
                               value={off.offence}
                               onChange={(e) => handleUpdateEscalateOffence(off.id, 'offence', e.target.value)}
                             >
@@ -707,9 +788,9 @@ export default function Counselling() {
                             </select>
                           </div>
                           <div>
-                            <label className="block text-xs font-semibold text-gray-600 mb-1">Recommended action</label>
+                            <label className="block text-xs font-semibold text-slate-600 mb-1">Recommended action</label>
                             <select
-                              className="w-full border border-gray-300 rounded-md p-2 text-xs bg-white disabled:bg-gray-50"
+                              className="w-full border border-[#D5CEBF] rounded-lg p-2 text-xs bg-white disabled:bg-slate-50 focus:outline-none focus:border-[#0D2B55]"
                               value={off.action}
                               disabled={!off.offence}
                               onChange={(e) => handleUpdateEscalateOffence(off.id, 'action', e.target.value)}
@@ -722,8 +803,8 @@ export default function Counselling() {
                           </div>
                         </div>
                         {off.offence && matched && (
-                          <div className="text-[11px] text-gray-600">
-                            {off.occurrence} • <span className="font-semibold">{matched.range}</span>
+                          <div className="text-[11px] text-[#7C746C]">
+                            {off.occurrence} • <span className="font-semibold text-[#0D2B55]">{matched.range}</span>
                           </div>
                         )}
                       </div>
@@ -733,25 +814,25 @@ export default function Counselling() {
               </div>
 
               <div>
-                <label className="block text-xs font-bold text-gray-800 mb-1.5">Date raised</label>
+                <label className="block text-xs font-bold text-[#0D2B55] mb-1.5">Date raised</label>
                 <input
                   type="date"
-                  className="w-48 border border-gray-300 rounded-md p-2 text-xs"
+                  className="w-48 border border-[#D5CEBF] rounded-lg p-2 text-xs focus:outline-none focus:border-[#0D2B55]"
                   value={escalateDateRaised}
                   onChange={(e) => setEscalateDateRaised(e.target.value)}
                 />
               </div>
 
-              <p className="text-xs text-gray-500">
-                This creates a formal case status <span className="font-semibold">WITH_HR</span> linked to {escalatingRecord.refCode || 'CN-2001'}, and marks the counselling as Escalated.
+              <p className="text-[11px] text-[#7C746C]">
+                This creates a formal case status <span className="font-semibold text-[#0D2B55]">WITH_HR</span> linked to {escalatingRecord.refCode || 'CN-2001'}, and marks the counselling as Escalated.
               </p>
             </div>
 
-            <div className="p-5 border-t border-gray-100 flex justify-end gap-3 bg-gray-50 rounded-b-lg">
+            <div className="px-6 py-4 border-t border-[#E2DDD4] flex justify-end gap-2.5 bg-[#FAF8F4] shrink-0">
               <button
                 type="button"
                 onClick={() => setEscalatingRecord(null)}
-                className="px-4 py-2 text-xs font-semibold text-gray-600 hover:text-gray-800 cursor-pointer"
+                className="px-4 py-2 text-xs font-semibold text-slate-700 bg-white border border-[#D5CEBF] hover:bg-slate-50 rounded-lg cursor-pointer"
               >
                 Cancel
               </button>
@@ -759,7 +840,7 @@ export default function Counselling() {
                 type="button"
                 onClick={handleConfirmEscalate}
                 disabled={isEscalating}
-                className="px-5 py-2 rounded-md text-xs font-semibold text-white bg-[#0f172a] hover:bg-gray-800 flex items-center gap-2 disabled:opacity-50 cursor-pointer"
+                className="px-5 py-2 rounded-lg text-xs font-bold text-white bg-[#0D2B55] hover:bg-[#153B70] flex items-center gap-2 disabled:opacity-50 cursor-pointer"
               >
                 {isEscalating ? <Loader2 size={14} className="animate-spin" /> : null}
                 Escalate to case
@@ -770,55 +851,56 @@ export default function Counselling() {
       )}
 
       {viewingRecord && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm p-4">
-          <div className="bg-white rounded-lg shadow-xl w-full max-w-[500px] flex flex-col font-sans">
-            <div className="p-5 border-b border-gray-100 flex items-center justify-between">
-              <h3 className="font-bold text-[#0f172a] text-lg">Counselling Log</h3>
-              <button onClick={() => setViewingRecord(null)} className="text-gray-400 hover:text-gray-700 transition-colors">
-                <X size={20} strokeWidth={2.5} />
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
+          <div className="bg-white rounded-xl shadow-2xl w-full max-w-[500px] flex flex-col font-sans overflow-hidden">
+            <div className="px-6 py-4 border-b border-[#E2DDD4] bg-[#FAF8F4] flex items-center justify-between">
+              <h3 className="font-bold text-[#0D2B55] text-base">Counselling Log</h3>
+              <button type="button" onClick={() => setViewingRecord(null)} className="text-slate-400 hover:text-slate-700 transition-colors cursor-pointer">
+                <X size={18} strokeWidth={2.5} />
               </button>
             </div>
 
             <div className="p-6 space-y-4">
-              <div className="grid grid-cols-2 gap-4 border-b border-gray-100 pb-4">
+              <div className="grid grid-cols-2 gap-4 border-b border-[#F0EDE6] pb-4">
                 <div>
-                  <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wide">Employee</span>
-                  <div className="text-sm font-semibold text-[#0f172a] mt-1">{getEmployeeDisplay(viewingRecord.employeeId).name}</div>
+                  <span className="text-[10px] font-bold text-[#7C746C] uppercase tracking-wider">Employee</span>
+                  <div className="text-xs font-bold text-[#0D2B55] mt-1">{getEmployeeDisplay(viewingRecord.employeeId).name}</div>
                 </div>
                 <div>
-                  <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wide">Date</span>
-                  <div className="text-sm font-medium text-gray-800 mt-1">{new Date(viewingRecord.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}</div>
+                  <span className="text-[10px] font-bold text-[#7C746C] uppercase tracking-wider">Date</span>
+                  <div className="text-xs font-medium text-slate-800 mt-1">{new Date(viewingRecord.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}</div>
                 </div>
               </div>
 
               <div>
-                <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wide">Issue / Concern</span>
-                <div className="text-sm font-medium text-[#0f172a] mt-1">{viewingRecord.issue}</div>
+                <span className="text-[10px] font-bold text-[#7C746C] uppercase tracking-wider">Issue / Concern</span>
+                <div className="text-xs font-semibold text-[#0D2B55] mt-1">{viewingRecord.issue}</div>
               </div>
 
               <div>
-                <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wide">What was discussed</span>
-                <div className="text-sm text-gray-700 mt-1 bg-gray-50 p-3 rounded-md border border-gray-100 whitespace-pre-wrap">
+                <span className="text-[10px] font-bold text-[#7C746C] uppercase tracking-wider">What was discussed</span>
+                <div className="text-xs text-slate-700 mt-1 bg-[#FAF8F4] p-3 rounded-lg border border-[#E2DDD4] whitespace-pre-wrap">
                   {viewingRecord.discussed}
                 </div>
               </div>
 
               <div>
-                <span className="text-[11px] font-bold text-gray-500 uppercase tracking-wide mb-2 block">Outcome</span>
-                <span className={`px-2.5 py-1 rounded-md text-[11px] font-bold shadow-sm border w-fit ${viewingRecord.outcome === 'Resolved' ? 'bg-green-50 text-green-700 border-green-200' :
-                  viewingRecord.outcome === 'Verbal admonishment' ? 'bg-yellow-50 text-yellow-700 border-yellow-200' :
-                    viewingRecord.outcome === 'Referred to EAP' ? 'bg-blue-50 text-blue-700 border-blue-200' :
-                      'bg-gray-100 text-gray-700 border-gray-200'
+                <span className="text-[10px] font-bold text-[#7C746C] uppercase tracking-wider mb-2 block">Outcome</span>
+                <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border w-fit ${viewingRecord.outcome === 'Resolved' ? 'bg-[#DCFCE7] text-[#15803D] border-[#BBF7D0]' :
+                  viewingRecord.outcome === 'Verbal admonishment' ? 'bg-[#FEF3C7] text-[#B45309] border-[#FDE68A]' :
+                    viewingRecord.outcome === 'Referred to EAP' ? 'bg-[#DBEAFE] text-[#1E40AF] border-[#BFDBFE]' :
+                      'bg-slate-100 text-slate-700 border-slate-200'
                   }`}>
                   {viewingRecord.outcome}
                 </span>
               </div>
             </div>
 
-            <div className="p-5 border-t border-gray-100 flex justify-end bg-gray-50 rounded-b-lg">
+            <div className="px-6 py-4 border-t border-[#E2DDD4] flex justify-end bg-[#FAF8F4]">
               <button
+                type="button"
                 onClick={() => setViewingRecord(null)}
-                className="px-5 py-2 rounded-md text-sm font-semibold text-white bg-[#0f172a] hover:bg-gray-800 shadow-sm transition-colors"
+                className="px-5 py-2 rounded-lg text-xs font-bold text-white bg-[#0D2B55] hover:bg-[#153B70] shadow-xs transition-colors cursor-pointer"
               >
                 Close
               </button>
@@ -826,6 +908,23 @@ export default function Counselling() {
           </div>
         </div>
       )}
+
+      {/* Floating Buttons: Help & Guided Tour */}
+      <div className="fixed bottom-6 right-6 flex flex-col items-end gap-2 z-40">
+        <button
+          type="button"
+          className="flex items-center gap-2 bg-[#C9A84C] hover:bg-[#B8963D] text-[#0D2B55] text-xs font-bold px-4 py-2 rounded-full shadow-md transition-all cursor-pointer"
+        >
+          <span className="w-2 h-2 rounded-full bg-white/80"></span>
+          Help
+        </button>
+        <button
+          type="button"
+          className="flex items-center gap-1.5 bg-[#0D2B55] hover:bg-[#153B70] text-white text-xs font-bold px-3.5 py-1.5 rounded-full shadow-md transition-all cursor-pointer"
+        >
+          ? Guided tour
+        </button>
+      </div>
     </div>
   );
 }

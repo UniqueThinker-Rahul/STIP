@@ -8,7 +8,8 @@ const {
   sendManagerSubmitEmail,
   sendHRForwardEmail,
   sendCEOApproveEmail,
-  sendCEORejectEmail
+  sendCEORejectEmail,
+  sendDisciplinaryAlertEmail
 } = require('../utils/emailService');
 
 // --- HELPER FUNCTION: Bulletproof Email Extraction ---
@@ -226,5 +227,96 @@ eventBus.on('APPRAISAL_DECISION', async (data) => {
     }
   } catch (error) {
     console.error("📧 [EVENT ERROR] Failed processing APPRAISAL_DECISION:", error);
+  }
+});
+
+// ============================================================================
+// EVENT 5: DISCIPLINARY WORKFLOW BELL NOTIFICATIONS & EMAIL ALERTS
+// ============================================================================
+eventBus.on('DISCIPLINARY_EVENT', async (data) => {
+  try {
+    const {
+      senderId,
+      recipientRole,
+      recipientIds = [],
+      targetRole,
+      title,
+      message,
+      type = 'DISCIPLINARY_ALERT',
+      actionPath = '',
+      emailSubject,
+      emailHeading,
+      emailIntro,
+      emailRows = [],
+      calloutHtml = ''
+    } = data || {};
+
+    if (!targetRole || !title || !message) return;
+
+    let recipients = [];
+    const validIds = (Array.isArray(recipientIds) ? recipientIds : []).filter(Boolean);
+
+    if (validIds.length > 0) {
+      recipients = await User.find({
+        _id: { $in: validIds },
+        'employmentDetails.isActive': true,
+        'employmentDetails.isDeleted': { $ne: true }
+      });
+    } else if (recipientRole) {
+      recipients = await User.find({
+        'employmentDetails.isActive': true,
+        'employmentDetails.isDeleted': { $ne: true },
+        $or: [
+          { 'security.role': recipientRole },
+          { 'security.secondaryRoles': recipientRole }
+        ]
+      });
+    }
+
+    if (!recipients || recipients.length === 0) return;
+
+    const baseFrontend = (process.env.FRONTEND_URL || 'http://localhost:3000').replace(/\/$/, '');
+    const normalizedPath = actionPath
+      ? (actionPath.startsWith('/') ? actionPath : `/${actionPath}`)
+      : '';
+    const fullActionUrl = normalizedPath ? `${baseFrontend}${normalizedPath}` : '';
+
+    const seenIds = new Set();
+    for (const user of recipients) {
+      if (!user || !user._id) continue;
+      const uid = String(user._id);
+      if (seenIds.has(uid)) continue;
+      seenIds.add(uid);
+
+      await Notification.create({
+        recipient: user._id,
+        sender: senderId || undefined,
+        title,
+        message,
+        type,
+        actionUrl: fullActionUrl || normalizedPath,
+        targetRole
+      });
+
+      const targetEmail = extractEmailSafe(user, targetRole);
+      if (targetEmail && targetEmail.includes('@') && emailSubject) {
+        try {
+          await sendDisciplinaryAlertEmail({
+            toEmail: targetEmail,
+            recipientName: user.personalDetails?.firstName || 'Team Member',
+            subject: emailSubject,
+            heading: emailHeading || title,
+            introText: emailIntro || message,
+            rows: emailRows,
+            calloutHtml,
+            ctaPath: normalizedPath
+          });
+        } catch (mailErr) {
+          console.error(`📧 [DISCIPLINARY EMAIL SKIPPED] Failed for ${targetEmail}:`, mailErr.message || mailErr);
+        }
+      }
+    }
+  } catch (error) {
+    console.error("📧 [EVENT ERROR] Failed processing DISCIPLINARY_EVENT:", error);
   }
 });

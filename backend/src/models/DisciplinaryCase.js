@@ -158,6 +158,17 @@ const disciplinaryCaseSchema = new mongoose.Schema({
   },
   auditTrail: [auditTrailSchema],
   attachedFiles: [{ type: String }], // Array of file names (can be upgraded to S3 URLs later)
+  lineManagerEvidence: [{ type: String }],
+  hrAdminEvidence: [{ type: String }],
+  evidenceDetails: [{
+    filename: { type: String, required: true },
+    uploadedByRole: {
+      type: String,
+      enum: ['LINE_MANAGER', 'HR_ADMIN'],
+      default: 'LINE_MANAGER'
+    },
+    uploadedAt: { type: Date, default: Date.now }
+  }],
 }, { timestamps: true });
 
 module.exports = mongoose.model('DisciplinaryCase', disciplinaryCaseSchema);

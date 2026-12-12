@@ -22,6 +22,7 @@ import {
   RotateCcw
 } from 'lucide-react';
 import api from '../../../../../lib/api';
+import EvidenceGallery, { EvidenceSourceFilter } from '../../../../../components/EvidenceGallery';
 
 const ACTIONS = {
   A: 'Admonishment (verbal warning)',
@@ -248,6 +249,7 @@ const normalizeCaseRecord = (c) => {
     ceoNote: c.ceoNote || '',
     auditTrail: Array.isArray(c.auditTrail) ? c.auditTrail : [],
     attachedFiles: Array.isArray(c.attachedFiles) ? c.attachedFiles : [],
+    evidenceDetails: Array.isArray(c.evidenceDetails) ? c.evidenceDetails : [],
     rawCase: c
   };
 };
@@ -263,7 +265,12 @@ export default function IctDisciplinaryCasesPage() {
   // Modals state
   const [auditModalCase, setAuditModalCase] = useState(null);
   const [viewDetailsModal, setViewDetailsModal] = useState(null);
+  const [evidenceSourceFilter, setEvidenceSourceFilter] = useState('ALL');
   const [deleteModalCase, setDeleteModalCase] = useState(null);
+
+  useEffect(() => {
+    setEvidenceSourceFilter('ALL');
+  }, [viewDetailsModal?._id]);
   const [isDeleting, setIsDeleting] = useState(false);
 
   // Notification banners
@@ -1046,6 +1053,28 @@ export default function IctDisciplinaryCasesPage() {
                     </div>
                   )}
                 </div>
+              </div>
+
+              {/* Section 5: Evidence */}
+              <div className="bg-white border border-[#E2DDD4] rounded-xl p-5 shadow-2xs">
+                <div className="flex items-center justify-between gap-2 mb-3">
+                  <div className="flex items-center gap-2">
+                    <span className="w-5 h-5 rounded-full bg-[#0D2B55] text-white text-[10px] flex items-center justify-center font-bold">5</span>
+                    <span className="text-[13px] font-bold text-[#0D2B55]">Evidence</span>
+                  </div>
+                  <EvidenceSourceFilter
+                    files={viewDetailsModal.attachedFiles}
+                    evidenceDetails={viewDetailsModal.evidenceDetails}
+                    value={evidenceSourceFilter}
+                    onChange={setEvidenceSourceFilter}
+                  />
+                </div>
+                <EvidenceGallery
+                  files={viewDetailsModal.attachedFiles}
+                  evidenceDetails={viewDetailsModal.evidenceDetails}
+                  sourceFilter={evidenceSourceFilter}
+                  emptyText="No documents or images uploaded."
+                />
               </div>
 
             </div>

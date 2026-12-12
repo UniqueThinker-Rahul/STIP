@@ -5,6 +5,7 @@ import {
   X, Printer
 } from 'lucide-react';
 import api from '../../../../../lib/api';
+import EvidenceGallery, { EvidenceSourceFilter } from '../../../../../components/EvidenceGallery';
 
 const ACTIONS = {
   A: 'Admonishment (verbal warning)',
@@ -236,6 +237,7 @@ const normalizeCaseRecord = (c, staffList = []) => {
     discussionEmp: c.investigationDetails?.discussionEmployee || '',
     witnesses: Array.isArray(c.investigationDetails?.witnesses) ? c.investigationDetails.witnesses : [],
     evidence: Array.isArray(c.attachedFiles) ? c.attachedFiles : [],
+    evidenceDetails: Array.isArray(c.evidenceDetails) ? c.evidenceDetails : [],
     route: routeLabel,
     hrNote: c.hrRationale || '',
     hrRecommendsCode,
@@ -257,6 +259,11 @@ export default function HrAllCasesPage() {
 
   // Modals state
   const [viewHistoryModal, setViewHistoryModal] = useState(null);
+  const [evidenceSourceFilter, setEvidenceSourceFilter] = useState('ALL');
+
+  useEffect(() => {
+    setEvidenceSourceFilter('ALL');
+  }, [viewHistoryModal?._id]);
   const [viewLetterModal, setViewLetterModal] = useState(null);
   const [viewPafModal, setViewPafModal] = useState(null);
 
@@ -762,22 +769,25 @@ export default function HrAllCasesPage() {
 
               {/* Point 6: Evidence */}
               <div className="bg-white border border-[#E2DDD4] rounded-xl p-5 shadow-2xs">
-                <div className="flex items-center gap-2.5 mb-3">
-                  <span className="w-5 h-5 rounded-full bg-[#0D2B55] text-white text-[10px] flex items-center justify-center font-bold">6</span>
-                  <span className="text-[13px] font-bold text-[#0D2B55]">Evidence</span>
+                <div className="flex items-center justify-between gap-2.5 mb-3">
+                  <div className="flex items-center gap-2.5">
+                    <span className="w-5 h-5 rounded-full bg-[#0D2B55] text-white text-[10px] flex items-center justify-center font-bold">6</span>
+                    <span className="text-[13px] font-bold text-[#0D2B55]">Evidence</span>
+                  </div>
+                  <EvidenceSourceFilter
+                    files={viewHistoryModal.evidence}
+                    evidenceDetails={viewHistoryModal.evidenceDetails}
+                    value={evidenceSourceFilter}
+                    onChange={setEvidenceSourceFilter}
+                  />
                 </div>
                 <div className="text-xs text-slate-500">
-                  {viewHistoryModal.evidence?.length > 0 ? (
-                    <div className="space-y-1.5">
-                      {viewHistoryModal.evidence.map((file, idx) => (
-                        <div key={idx} className="p-2 bg-[#FAF8F4] rounded border border-[#E2DDD4] text-slate-800">
-                          {file}
-                        </div>
-                      ))}
-                    </div>
-                  ) : (
-                    'No documents or images uploaded.'
-                  )}
+                  <EvidenceGallery
+                    files={viewHistoryModal.evidence}
+                    evidenceDetails={viewHistoryModal.evidenceDetails}
+                    sourceFilter={evidenceSourceFilter}
+                    emptyText="No documents or images uploaded."
+                  />
                 </div>
               </div>
 

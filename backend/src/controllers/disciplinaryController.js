@@ -1,3 +1,4 @@
+const mongoose = require('mongoose');
 const DisciplinaryCase = require('../models/DisciplinaryCase');
 const Notification = require('../models/Notification'); // Optional, keeps your existing setup
 const User = require('../models/User');
@@ -5,6 +6,7 @@ const Counselling = require('../models/Counselling'); // Moved cleanly to the to
 const AuditLog = require('../models/AuditLog');
 const { Offence } = require('../models/Offence');
 const { ensureAndFetchPropertyItems } = require('./propertyController');
+const eventBus = require('../events/eventBus');
 
 const MAX_CASES_PER_EMPLOYEE = 3;
 const SIX_MONTHS_MS = 180 * 24 * 60 * 60 * 1000;
@@ -152,6 +154,154 @@ const buildAuditEntry = (req, action, details = '', timestamp = new Date(), over
   };
 };
 
+const resolveEvidenceRole = (filename, caseDoc, detailMap, hrInvestigateTimestamps) => {
+  if (!filename || typeof filename !== 'string') return 'LINE_MANAGER';
+  if (filename.startsWith('HR-')) return 'HR_ADMIN';
+  if (filename.startsWith('LM-')) return 'LINE_MANAGER';
+  if (Array.isArray(caseDoc?.hrAdminEvidence) && caseDoc.hrAdminEvidence.includes(filename)) {
+    return 'HR_ADMIN';
+  }
+  if (Array.isArray(caseDoc?.lineManagerEvidence) && caseDoc.lineManagerEvidence.includes(filename)) {
+    return 'LINE_MANAGER';
+  }
+  if (detailMap.has(filename)) {
+    return detailMap.get(filename);
+  }
+  const tsMatch = filename.match(/^(\d{10,})-/);
+  if (tsMatch && hrInvestigateTimestamps.length > 0) {
+    const fileTs = Number(tsMatch[1]);
+    const createdTs = caseDoc?.createdAt ? new Date(caseDoc.createdAt).getTime() : 0;
+    const isNearHrAudit = hrInvestigateTimestamps.some((hrTs) => Math.abs(fileTs - hrTs) <= 120000);
+    if (isNearHrAudit && (!createdTs || Math.abs(fileTs - createdTs) > 30000)) {
+      return 'HR_ADMIN';
+    }
+  }
+  return 'LINE_MANAGER';
+};
+
+const enrichCaseEvidence = (caseDoc) => {
+  const raw = typeof caseDoc?.toObject === 'function' ? caseDoc.toObject() : (caseDoc || {});
+  const detailMap = new Map();
+  if (Array.isArray(raw.evidenceDetails)) {
+    raw.evidenceDetails.forEach((d) => {
+      if (d?.filename) {
+        detailMap.set(d.filename, d.uploadedByRole === 'HR_ADMIN' ? 'HR_ADMIN' : 'LINE_MANAGER');
+      }
+    });
+  }
+
+  const hrInvestigateTimestamps = Array.isArray(raw.auditTrail)
+    ? raw.auditTrail
+        .filter((a) => String(a?.action || '').toLowerCase().includes('investigation') && a?.timestamp)
+        .map((a) => new Date(a.timestamp).getTime())
+        .filter((t) => !Number.isNaN(t))
+    : [];
+
+  const allSet = new Set();
+  [
+    ...(Array.isArray(raw.attachedFiles) ? raw.attachedFiles : []),
+    ...(Array.isArray(raw.lineManagerEvidence) ? raw.lineManagerEvidence : []),
+    ...(Array.isArray(raw.hrAdminEvidence) ? raw.hrAdminEvidence : []),
+    ...(Array.isArray(raw.evidenceDetails) ? raw.evidenceDetails.map((d) => d?.filename).filter(Boolean) : [])
+  ].forEach((f) => {
+    if (typeof f === 'string' && f.trim()) allSet.add(f);
+  });
+
+  const attachedFiles = Array.from(allSet);
+  const lineManagerEvidence = [];
+  const hrAdminEvidence = [];
+  const evidenceDetails = [];
+
+  attachedFiles.forEach((filename) => {
+    const uploadedByRole = resolveEvidenceRole(filename, raw, detailMap, hrInvestigateTimestamps);
+    if (uploadedByRole === 'HR_ADMIN') {
+      hrAdminEvidence.push(filename);
+    } else {
+      lineManagerEvidence.push(filename);
+    }
+    const existingDetail = Array.isArray(raw.evidenceDetails)
+      ? raw.evidenceDetails.find((d) => d?.filename === filename)
+      : null;
+    evidenceDetails.push({
+      filename,
+      uploadedByRole,
+      uploadedAt: existingDetail?.uploadedAt || raw.updatedAt || raw.createdAt || new Date()
+    });
+  });
+
+  return {
+    attachedFiles,
+    lineManagerEvidence,
+    hrAdminEvidence,
+    evidenceDetails
+  };
+};
+
+const emitDisciplinaryNotification = ({
+  caseDoc,
+  senderId,
+  recipientRole,
+  recipientIds = [],
+  targetRole,
+  title,
+  message,
+  type = 'DISCIPLINARY_ALERT',
+  actionPath = '',
+  emailSubject = '',
+  emailHeading = '',
+  emailIntro = '',
+  extraRows = [],
+  calloutHtml = ''
+}) => {
+  if (!caseDoc || !targetRole || !title || !message) return;
+
+  setImmediate(async () => {
+    try {
+      const caseCode = `DC-${String(caseDoc._id).slice(-4).toUpperCase()}`;
+      let empName = 'Staff Member';
+      let empId = 'N/A';
+
+      if (caseDoc.employeeId && typeof caseDoc.employeeId === 'object' && caseDoc.employeeId.personalDetails) {
+        empName = `${caseDoc.employeeId.personalDetails.firstName || ''} ${caseDoc.employeeId.personalDetails.lastName || ''}`.trim() || empName;
+        empId = caseDoc.employeeId.employeeId || empId;
+      } else if (caseDoc.employeeId) {
+        const emp = await User.findById(caseDoc.employeeId).select('employeeId personalDetails').lean();
+        if (emp) {
+          empName = `${emp.personalDetails?.firstName || ''} ${emp.personalDetails?.lastName || ''}`.trim() || empName;
+          empId = emp.employeeId || empId;
+        }
+      }
+
+      const primaryOffence = Array.isArray(caseDoc.offences) && caseDoc.offences[0]?.offence
+        ? caseDoc.offences[0].offence
+        : 'Disciplinary Offence';
+
+      eventBus.emit('DISCIPLINARY_EVENT', {
+        senderId: senderId || undefined,
+        recipientRole,
+        recipientIds,
+        targetRole,
+        title: title.replace('{CASE}', caseCode).replace('{EMP}', empName),
+        message: message.replace('{CASE}', caseCode).replace('{EMP}', empName),
+        type,
+        actionPath,
+        emailSubject: (emailSubject || title).replace('{CASE}', caseCode).replace('{EMP}', empName),
+        emailHeading: (emailHeading || title).replace('{CASE}', caseCode).replace('{EMP}', empName),
+        emailIntro: (emailIntro || message).replace('{CASE}', caseCode).replace('{EMP}', empName),
+        emailRows: [
+          { label: 'Case ID', value: `<strong>${caseCode}</strong>` },
+          { label: 'Employee', value: `${empName} (ID: ${empId})` },
+          { label: 'Offence', value: primaryOffence },
+          ...extraRows
+        ],
+        calloutHtml
+      });
+    } catch (err) {
+      console.error('Disciplinary notification dispatch error:', err);
+    }
+  });
+};
+
 // Preview 6-month qualifying cases, occurrence counts, and recommended actions for an employee
 exports.getCaseEligibilityPreview = async (req, res) => {
   try {
@@ -247,6 +397,11 @@ exports.createCase = async (req, res) => {
 
     // Extract saved filenames from Multer's req.files array
     const attachedFiles = req.files ? req.files.map(file => file.filename) : [];
+    const evidenceDetails = attachedFiles.map(filename => ({
+      filename,
+      uploadedByRole: 'LINE_MANAGER',
+      uploadedAt: new Date()
+    }));
 
     const offenceCount = enrichedOffences.length;
     const initialAuditTrail = [
@@ -271,24 +426,31 @@ exports.createCase = async (req, res) => {
       status,
       hrWorkflowStatus: 'WITH_HR',
       auditTrail: initialAuditTrail,
-      attachedFiles
+      attachedFiles,
+      lineManagerEvidence: attachedFiles,
+      hrAdminEvidence: [],
+      evidenceDetails
     });
 
     await newCase.save();
 
-    if (isSerious && status === 'SUBMITTED_TO_HR') {
-      try {
-        const hrAlert = new Notification({
-          recipientRole: 'HR_MANAGER',
-          title: '🚨 Urgent: Serious Disciplinary Offence Raised',
-          message: `A serious offence has been reported. Immediate review required.`,
-          type: 'DISCIPLINARY_ALERT',
-          relatedId: newCase._id
-        });
-        await hrAlert.save();
-      } catch (notifErr) {
-        console.log("Notification logic skipped or schema not found.");
-      }
+    if (status === 'SUBMITTED_TO_HR') {
+      emitDisciplinaryNotification({
+        caseDoc: newCase,
+        senderId: req.user.id || req.user._id,
+        recipientRole: 'HR_ADMIN',
+        targetRole: 'HR_ADMIN',
+        title: isSerious ? 'Urgent: Serious Disciplinary Case ({CASE})' : 'New Disciplinary Case Submitted ({CASE})',
+        message: isSerious
+          ? `A serious disciplinary case ({CASE}) for {EMP} was raised and requires immediate HR review.`
+          : `Line Manager submitted disciplinary case {CASE} for {EMP} to HR Queue.`,
+        type: isSerious ? 'DISCIPLINARY_SERIOUS_ALERT' : 'DISCIPLINARY_RAISED',
+        actionPath: '/dashboard/hr/disciplinary/queue',
+        extraRows: [
+          { label: 'Severity', value: isSerious ? '<strong style="color:#DC2626;">SERIOUS OFFENCE</strong>' : 'Standard Case' },
+          { label: 'Offence Count', value: `${offenceCount}` }
+        ]
+      });
     }
 
     res.status(201).json({ success: true, data: newCase });
@@ -305,9 +467,14 @@ exports.getEmployeeCases = async (req, res) => {
     const pastCases = await DisciplinaryCase.find({
       employeeId,
       status: { $ne: 'DRAFT' }
-    }).sort({ createdAt: -1 });
+    }).sort({ createdAt: -1 }).lean();
 
-    res.status(200).json({ success: true, data: pastCases });
+    const enrichedCases = pastCases.map((c) => ({
+      ...c,
+      ...enrichCaseEvidence(c)
+    }));
+
+    res.status(200).json({ success: true, data: enrichedCases });
   } catch (error) {
     console.error("Error fetching employee cases:", error);
     res.status(500).json({ success: false, message: 'Server Error fetching case history.' });
@@ -321,20 +488,27 @@ exports.getMyCases = async (req, res) => {
       .populate('employeeId', 'personalDetails employmentDetails companyCode')
       .sort({ createdAt: -1 });
 
-    const formattedCases = cases.map(c => ({
-      _id: c._id,
-      caseId: `DC-${c._id.toString().slice(-4).toUpperCase()}`,
-      employeeId: c.employeeId,
-      employeeName: `${c.employeeId?.personalDetails?.firstName || ''} ${c.employeeId?.personalDetails?.lastName || ''}`.trim(),
-      jobTitle: c.employeeId?.employmentDetails?.jobTitle || '',
-      offences: c.offences,
-      isSerious: c.isSerious,
-      status: c.status,
-      hrWorkflowStatus: c.hrWorkflowStatus,
-      finalAction: c.finalAction || '',
-      dateRaised: c.dateRaised,
-      auditTrail: c.auditTrail || []
-    }));
+    const formattedCases = cases.map(c => {
+      const ev = enrichCaseEvidence(c);
+      return {
+        _id: c._id,
+        caseId: `DC-${c._id.toString().slice(-4).toUpperCase()}`,
+        employeeId: c.employeeId,
+        employeeName: `${c.employeeId?.personalDetails?.firstName || ''} ${c.employeeId?.personalDetails?.lastName || ''}`.trim(),
+        jobTitle: c.employeeId?.employmentDetails?.jobTitle || '',
+        offences: c.offences,
+        isSerious: c.isSerious,
+        status: c.status,
+        hrWorkflowStatus: c.hrWorkflowStatus,
+        finalAction: c.finalAction || '',
+        dateRaised: c.dateRaised,
+        attachedFiles: ev.attachedFiles,
+        lineManagerEvidence: ev.lineManagerEvidence,
+        hrAdminEvidence: ev.hrAdminEvidence,
+        evidenceDetails: ev.evidenceDetails,
+        auditTrail: c.auditTrail || []
+      };
+    });
 
     res.status(200).json({ success: true, data: formattedCases });
   } catch (error) {
@@ -383,6 +557,21 @@ exports.submitToHR = async (req, res) => {
       { new: true }
     );
 
+    if (updatedCase) {
+      emitDisciplinaryNotification({
+        caseDoc: updatedCase,
+        senderId: req.user.id || req.user._id,
+        recipientRole: 'HR_ADMIN',
+        targetRole: 'HR_ADMIN',
+        title: updatedCase.isSerious ? 'Urgent: Serious Disciplinary Case ({CASE})' : 'New Disciplinary Case Submitted ({CASE})',
+        message: updatedCase.isSerious
+          ? `Serious disciplinary case {CASE} for {EMP} was submitted to HR Queue.`
+          : `Line Manager submitted disciplinary case {CASE} for {EMP} to HR Queue.`,
+        type: updatedCase.isSerious ? 'DISCIPLINARY_SERIOUS_ALERT' : 'DISCIPLINARY_RAISED',
+        actionPath: '/dashboard/hr/disciplinary/queue'
+      });
+    }
+
     res.status(200).json({ success: true, data: updatedCase });
   } catch (error) {
     console.error("Error submitting case:", error);
@@ -411,6 +600,19 @@ exports.toggleSeriousFlag = async (req, res) => {
 
     if (!updatedCase) {
       return res.status(404).json({ success: false, message: 'Case not found or unauthorized.' });
+    }
+
+    if (updatedCase.isSerious && updatedCase.status !== 'DRAFT') {
+      emitDisciplinaryNotification({
+        caseDoc: updatedCase,
+        senderId: req.user.id || req.user._id,
+        recipientRole: 'HR_ADMIN',
+        targetRole: 'HR_ADMIN',
+        title: 'Urgent: Serious Offence Flagged ({CASE})',
+        message: `Case {CASE} for {EMP} has been flagged as a serious offence requiring immediate HR review.`,
+        type: 'DISCIPLINARY_SERIOUS_ALERT',
+        actionPath: '/dashboard/hr/disciplinary/queue'
+      });
     }
 
     res.status(200).json({ success: true, data: updatedCase });
@@ -643,9 +845,10 @@ exports.savePropertyRetrieval = async (req, res) => {
 exports.getCaseById = async (req, res) => {
   try {
     const caseData = await DisciplinaryCase.findOne({ _id: req.params.id, raisedBy: req.user.id })
-      .populate('employeeId', 'personalDetails employmentDetails');
+      .populate('employeeId', 'personalDetails employmentDetails')
+      .lean();
     if (!caseData) return res.status(404).json({ success: false, message: 'Case not found' });
-    res.status(200).json({ success: true, data: caseData });
+    res.status(200).json({ success: true, data: { ...caseData, ...enrichCaseEvidence(caseData) } });
   } catch (error) {
     res.status(500).json({ success: false, message: 'Server Error' });
   }
@@ -681,7 +884,23 @@ exports.updateCase = async (req, res) => {
     // Handle files: Keep old ones not deleted, and add new ones uploaded
     const retainedFiles = req.body.retainedFiles ? JSON.parse(req.body.retainedFiles) : [];
     const newAttachedFiles = req.files ? req.files.map(file => file.filename) : [];
-    const attachedFiles = [...retainedFiles, ...newAttachedFiles];
+    const existingHrFiles = Array.isArray(existingDraft.hrAdminEvidence) ? existingDraft.hrAdminEvidence : [];
+    const lineManagerEvidence = [...retainedFiles.filter(f => !existingHrFiles.includes(f)), ...newAttachedFiles];
+    const attachedFiles = Array.from(new Set([...lineManagerEvidence, ...existingHrFiles]));
+
+    const existingDetails = Array.isArray(existingDraft.evidenceDetails) ? existingDraft.evidenceDetails : [];
+    const retainedSet = new Set(attachedFiles);
+    const keptDetails = existingDetails.filter(d => d?.filename && retainedSet.has(d.filename));
+    const keptDetailNames = new Set(keptDetails.map(d => d.filename));
+    const backfilledRetained = lineManagerEvidence
+      .filter(f => !keptDetailNames.has(f))
+      .map(filename => ({ filename, uploadedByRole: 'LINE_MANAGER', uploadedAt: existingDraft.createdAt || new Date() }));
+    const newDetails = newAttachedFiles.map(filename => ({
+      filename,
+      uploadedByRole: 'LINE_MANAGER',
+      uploadedAt: new Date()
+    }));
+    const evidenceDetails = [...keptDetails, ...backfilledRetained, ...newDetails];
 
     const auditEntry = buildAuditEntry(
       req,
@@ -699,12 +918,28 @@ exports.updateCase = async (req, res) => {
         isSerious,
         status,
         attachedFiles,
+        lineManagerEvidence,
+        evidenceDetails,
         $push: { auditTrail: auditEntry }
       },
       { new: true }
     );
 
     if (!updatedCase) return res.status(404).json({ success: false, message: 'Draft not found or cannot be edited' });
+
+    if (status === 'SUBMITTED_TO_HR') {
+      emitDisciplinaryNotification({
+        caseDoc: updatedCase,
+        senderId: req.user.id || req.user._id,
+        recipientRole: 'HR_ADMIN',
+        targetRole: 'HR_ADMIN',
+        title: updatedCase.isSerious ? 'Urgent: Serious Disciplinary Case ({CASE})' : 'New Disciplinary Case Submitted ({CASE})',
+        message: `Line Manager submitted updated case {CASE} for {EMP} to HR Queue.`,
+        type: updatedCase.isSerious ? 'DISCIPLINARY_SERIOUS_ALERT' : 'DISCIPLINARY_RAISED',
+        actionPath: '/dashboard/hr/disciplinary/queue'
+      });
+    }
+
     res.status(200).json({ success: true, data: updatedCase });
   } catch (error) {
     res.status(500).json({ success: false, message: 'Server Error updating case' });
@@ -744,8 +979,11 @@ exports.getHrQueue = async (req, res) => {
         c.forwardedToSmtAt
       );
 
+      const ev = enrichCaseEvidence(c);
+
       return {
         ...c,
+        ...ev,
         raisedByName,
         incidentDetails: c.statement,
         auditTrail: Array.isArray(c.auditTrail) ? c.auditTrail : [],
@@ -762,9 +1000,13 @@ exports.getHrQueue = async (req, res) => {
           discussionManager: c.investigationDetails?.discussionManager || '',
           discussionEmployee: c.investigationDetails?.discussionEmployee || '',
           witnesses: c.investigationDetails?.witnesses || [],
-          evidence: Array.isArray(c.attachedFiles) && c.attachedFiles.length > 0
-            ? `${c.attachedFiles.length} file(s) attached`
+          evidence: ev.attachedFiles.length > 0
+            ? `${ev.attachedFiles.length} file(s) attached`
             : '',
+          evidenceFiles: ev.attachedFiles,
+          lineManagerEvidence: ev.lineManagerEvidence,
+          hrAdminEvidence: ev.hrAdminEvidence,
+          evidenceDetails: ev.evidenceDetails,
           escalation: hasSmt ? 'HR → SMT → CEO' : 'HR → CEO (direct)',
           employeeResponse: c.employeeResponse || ''
         }
@@ -804,17 +1046,45 @@ exports.acknowledgeSeriousAlert = async (req, res) => {
   }
 };
 
-// Save HR investigation notes and witnesses
+// Save HR investigation notes, witnesses, and uploaded evidence files
 exports.recordInvestigation = async (req, res) => {
   try {
     const { id } = req.params;
     const { findings = '', discussionManager = '', discussionEmployee = '', witnesses = [] } = req.body;
 
-    const cleanWitnesses = Array.isArray(witnesses)
-      ? witnesses.filter(w => String(w?.name || '').trim() !== '')
+    let parsedWitnesses = witnesses;
+    if (typeof witnesses === 'string') {
+      try {
+        parsedWitnesses = JSON.parse(witnesses);
+      } catch {
+        parsedWitnesses = [];
+      }
+    }
+
+    const cleanWitnesses = Array.isArray(parsedWitnesses)
+      ? parsedWitnesses.filter(w => String(w?.name || '').trim() !== '')
       : [];
 
-    const auditEntry = buildAuditEntry(req, 'Recorded investigation notes', '', new Date(), 'HR Manager');
+    const newAttachedFiles = Array.isArray(req.files) ? req.files.map(file => file.filename) : [];
+    const newEvidenceDetails = newAttachedFiles.map(filename => ({
+      filename,
+      uploadedByRole: 'HR_ADMIN',
+      uploadedAt: new Date()
+    }));
+
+    const auditDetails = newAttachedFiles.length > 0
+      ? `Uploaded ${newAttachedFiles.length} investigation evidence file(s)`
+      : '';
+    const auditEntry = buildAuditEntry(req, 'Recorded investigation notes', auditDetails, new Date(), 'HR Manager');
+
+    const pushPayload = newAttachedFiles.length > 0
+      ? {
+          auditTrail: auditEntry,
+          attachedFiles: { $each: newAttachedFiles },
+          hrAdminEvidence: { $each: newAttachedFiles },
+          evidenceDetails: { $each: newEvidenceDetails }
+        }
+      : { auditTrail: auditEntry };
 
     const updatedCase = await DisciplinaryCase.findByIdAndUpdate(
       id,
@@ -827,7 +1097,7 @@ exports.recordInvestigation = async (req, res) => {
           discussionEmployee: String(discussionEmployee),
           witnesses: cleanWitnesses
         },
-        $push: { auditTrail: auditEntry }
+        $push: pushPayload
       },
       { new: true }
     );
@@ -875,6 +1145,35 @@ exports.issueOfficialNotice = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Case not found.' });
     }
 
+    if (updatedCase.employeeId) {
+      emitDisciplinaryNotification({
+        caseDoc: updatedCase,
+        senderId: req.user?.id || req.user?._id,
+        recipientIds: [updatedCase.employeeId],
+        targetRole: 'EMPLOYEE',
+        title: 'Official Disciplinary Notice Issued ({CASE})',
+        message: 'HR has issued an official disciplinary notice ({CASE}). Please review and submit your response within 5 working days.',
+        type: 'DISCIPLINARY_NOTICE_ISSUED',
+        actionPath: '/dashboard/employee/disciplinary/notices',
+        extraRows: [
+          { label: 'Notice Date', value: new Date(noticeDate).toISOString().slice(0, 10) }
+        ]
+      });
+    }
+
+    if (updatedCase.raisedBy) {
+      emitDisciplinaryNotification({
+        caseDoc: updatedCase,
+        senderId: req.user?.id || req.user?._id,
+        recipientIds: [updatedCase.raisedBy],
+        targetRole: 'MANAGER',
+        title: 'Notice Issued for Case ({CASE})',
+        message: 'HR has issued the official notice to {EMP} for case {CASE}.',
+        type: 'DISCIPLINARY_NOTICE_ISSUED',
+        actionPath: '/dashboard/manager/disciplinary/team'
+      });
+    }
+
     res.status(200).json({ success: true, data: updatedCase });
   } catch (error) {
     console.error("Error issuing notice:", error);
@@ -908,6 +1207,17 @@ exports.recordEmployeeResponse = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Case not found.' });
     }
 
+    emitDisciplinaryNotification({
+      caseDoc: updatedCase,
+      senderId: req.user?.id || req.user?._id,
+      recipientRole: 'HR_ADMIN',
+      targetRole: 'HR_ADMIN',
+      title: 'Employee Response Recorded ({CASE})',
+      message: '{EMP} submitted a written response for disciplinary case {CASE}. Ready for decision / forwarding.',
+      type: 'DISCIPLINARY_RESPONSE_RECORDED',
+      actionPath: '/dashboard/hr/disciplinary/queue'
+    });
+
     res.status(200).json({ success: true, data: updatedCase });
   } catch (error) {
     console.error("Error recording response:", error);
@@ -939,6 +1249,17 @@ exports.proceedWithoutResponse = async (req, res) => {
     if (!updatedCase) {
       return res.status(404).json({ success: false, message: 'Case not found.' });
     }
+
+    emitDisciplinaryNotification({
+      caseDoc: updatedCase,
+      senderId: req.user?.id || req.user?._id,
+      recipientRole: 'HR_ADMIN',
+      targetRole: 'HR_ADMIN',
+      title: 'Response Window Elapsed ({CASE})',
+      message: 'Case {CASE} for {EMP} moved to Decision Ready after the 5 working-day window.',
+      type: 'DISCIPLINARY_RESPONSE_RECORDED',
+      actionPath: '/dashboard/hr/disciplinary/queue'
+    });
 
     res.status(200).json({ success: true, data: updatedCase });
   } catch (error) {
@@ -1032,6 +1353,23 @@ exports.forwardCaseToSmt = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Case not found.' });
     }
 
+    const isValidSmtId = mongoose.Types.ObjectId.isValid(smtMember);
+    emitDisciplinaryNotification({
+      caseDoc: updatedCase,
+      senderId: req.user?.id || req.user?._id,
+      recipientIds: isValidSmtId ? [smtMember] : [],
+      recipientRole: isValidSmtId ? undefined : 'SMT',
+      targetRole: 'SMT',
+      title: 'Disciplinary Referral for SMT Review ({CASE})',
+      message: 'HR referred case {CASE} ({EMP}) to SMT with recommended action: ' + (actionCode || hrRecommendedAction) + '.',
+      type: 'DISCIPLINARY_FORWARDED_SMT',
+      actionPath: '/dashboard/smt/referrals',
+      extraRows: [
+        { label: 'HR Recommends', value: String(hrRecommendedAction) },
+        { label: 'HR Rationale', value: String(hrRationale).trim() }
+      ]
+    });
+
     res.status(200).json({ success: true, data: updatedCase });
   } catch (error) {
     console.error("Error forwarding to SMT:", error);
@@ -1077,6 +1415,21 @@ exports.forwardCaseToCeo = async (req, res) => {
     if (!updatedCase) {
       return res.status(404).json({ success: false, message: 'Case not found.' });
     }
+
+    emitDisciplinaryNotification({
+      caseDoc: updatedCase,
+      senderId: req.user?.id || req.user?._id,
+      recipientRole: 'CEO',
+      targetRole: 'CEO',
+      title: 'Disciplinary Referral Awaiting CEO Decision ({CASE})',
+      message: 'HR forwarded disciplinary case {CASE} for {EMP} directly to the CEO for final decision.',
+      type: 'DISCIPLINARY_FORWARDED_CEO',
+      actionPath: '/dashboard/ceo/disciplinary/referrals',
+      extraRows: [
+        { label: 'HR Recommends', value: String(hrRecommendedAction) },
+        { label: 'HR Rationale', value: String(hrRationale).trim() }
+      ]
+    });
 
     res.status(200).json({ success: true, data: updatedCase });
   } catch (error) {
@@ -1125,6 +1478,32 @@ exports.submitSmtRecommendation = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Case not found.' });
     }
 
+    emitDisciplinaryNotification({
+      caseDoc: updatedCase,
+      senderId: req.user?.id || req.user?._id,
+      recipientRole: 'CEO',
+      targetRole: 'CEO',
+      title: 'SMT Recommendation Submitted ({CASE})',
+      message: 'SMT submitted recommendation (' + (actionCode || action) + ') for {EMP} ({CASE}) — awaiting CEO final decision.',
+      type: 'DISCIPLINARY_SMT_RECOMMENDED',
+      actionPath: '/dashboard/ceo/disciplinary/referrals',
+      extraRows: [
+        { label: 'SMT Recommends', value: String(action) },
+        { label: 'SMT Rationale', value: String(rationale).trim() }
+      ]
+    });
+
+    emitDisciplinaryNotification({
+      caseDoc: updatedCase,
+      senderId: req.user?.id || req.user?._id,
+      recipientRole: 'HR_ADMIN',
+      targetRole: 'HR_ADMIN',
+      title: 'SMT Forwarded Case {CASE} to CEO',
+      message: 'SMT submitted recommendation (' + (actionCode || action) + ') for {EMP} and forwarded case {CASE} to the CEO.',
+      type: 'DISCIPLINARY_SMT_RECOMMENDED',
+      actionPath: '/dashboard/hr/disciplinary/cases'
+    });
+
     res.status(200).json({ success: true, data: updatedCase });
   } catch (error) {
     console.error("Error submitting SMT recommendation:", error);
@@ -1172,6 +1551,56 @@ exports.recordCeoDecision = async (req, res) => {
       },
       { new: true }
     );
+
+    if (updatedCase) {
+      emitDisciplinaryNotification({
+        caseDoc: updatedCase,
+        senderId: req.user?.id || req.user?._id,
+        recipientRole: 'HR_ADMIN',
+        targetRole: 'HR_ADMIN',
+        title: 'CEO Final Decision Recorded ({CASE})',
+        message: 'CEO recorded final decision (' + (actionCode || resolvedAction) + ') for {EMP} ({CASE}). Case closed.',
+        type: 'DISCIPLINARY_DECISION_RECORDED',
+        actionPath: '/dashboard/hr/disciplinary/cases',
+        extraRows: [
+          { label: 'Final Decision', value: resolvedAction },
+          ...(resolvedNote ? [{ label: 'CEO Note', value: resolvedNote }] : [])
+        ]
+      });
+
+      if (updatedCase.raisedBy) {
+        emitDisciplinaryNotification({
+          caseDoc: updatedCase,
+          senderId: req.user?.id || req.user?._id,
+          recipientIds: [updatedCase.raisedBy],
+          targetRole: 'MANAGER',
+          title: 'CEO Final Decision on Case {CASE}',
+          message: 'CEO recorded final decision (' + (actionCode || resolvedAction) + ') for {EMP} ({CASE}).',
+          type: 'DISCIPLINARY_DECISION_RECORDED',
+          actionPath: '/dashboard/manager/disciplinary/team',
+          extraRows: [
+            { label: 'Final Decision', value: resolvedAction },
+            ...(resolvedNote ? [{ label: 'CEO Note', value: resolvedNote }] : [])
+          ]
+        });
+      }
+
+      if (updatedCase.employeeId) {
+        emitDisciplinaryNotification({
+          caseDoc: updatedCase,
+          senderId: req.user?.id || req.user?._id,
+          recipientIds: [updatedCase.employeeId],
+          targetRole: 'EMPLOYEE',
+          title: 'Disciplinary Case Decision ({CASE})',
+          message: 'The CEO has recorded the final decision (' + (actionCode || resolvedAction) + ') on disciplinary case {CASE}.',
+          type: 'DISCIPLINARY_DECISION_RECORDED',
+          actionPath: '/dashboard/employee/disciplinary/notices',
+          extraRows: [
+            { label: 'Final Decision', value: resolvedAction }
+          ]
+        });
+      }
+    }
 
     res.status(200).json({ success: true, data: updatedCase });
   } catch (error) {
@@ -1377,6 +1806,17 @@ exports.escalateCounsellingToCase = async (req, res) => {
       escalatedCaseObjectId: newCase._id
     });
 
+    emitDisciplinaryNotification({
+      caseDoc: newCase,
+      senderId: req.user?.id || userId,
+      recipientRole: 'HR_ADMIN',
+      targetRole: 'HR_ADMIN',
+      title: 'Counselling Escalated to Case ({CASE})',
+      message: 'Line Manager escalated counselling record ' + cnRef + ' for {EMP} into formal disciplinary case {CASE}.',
+      type: 'DISCIPLINARY_RAISED',
+      actionPath: '/dashboard/hr/disciplinary/queue'
+    });
+
     res.status(201).json({
       success: true,
       data: {
@@ -1444,8 +1884,11 @@ exports.getAllCasesForIctAdmin = async (req, res) => {
       const isOlderThan3Months = ageInDays >= 90;
       const isOlderThan6Months = ageInDays >= 180;
 
+      const ev = enrichCaseEvidence(c);
+
       return {
         ...c,
+        ...ev,
         caseId: c.caseId || `DC-${String(c._id || '').slice(-4).toUpperCase()}`,
         raisedByName,
         incidentDetails: c.statement,
@@ -1469,6 +1912,7 @@ exports.getAllCasesForIctAdmin = async (req, res) => {
           evidence: Array.isArray(c.attachedFiles) && c.attachedFiles.length > 0
             ? `${c.attachedFiles.length} file(s) attached`
             : '',
+          evidenceFiles: Array.isArray(c.attachedFiles) ? c.attachedFiles : [],
           escalation: hasSmt ? 'HR → SMT → CEO' : 'HR → CEO (direct)',
           employeeResponse: c.employeeResponse || ''
         }

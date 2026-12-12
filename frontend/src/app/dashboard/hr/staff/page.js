@@ -203,7 +203,6 @@ export default function StaffManagement() {
       setDbManagers(resMgrs.data?.data || []);
       
       const execsData = resExecs.data?.data || [];
-      console.log('Fetched Executives:', execsData); 
       setDbExecutives(execsData);
       
       const configData = configRes.data?.data || {};

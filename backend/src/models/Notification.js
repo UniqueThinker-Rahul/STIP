@@ -21,8 +21,24 @@ const notificationSchema = new mongoose.Schema({
   },
   type: { 
     type: String, 
-    // 🚨 THE FIX: Added 'SECURITY_ALERT' to the allowed Mongoose enum list!
-    enum: ['APPRAISAL_SUBMITTED', 'APPRAISAL_FORWARDED', 'APPRAISAL_APPROVED', 'APPRAISAL_REJECTED', 'SYSTEM_ALERT', 'SECURITY_ALERT'],
+    enum: [
+      'APPRAISAL_SUBMITTED',
+      'APPRAISAL_FORWARDED',
+      'APPRAISAL_APPROVED',
+      'APPRAISAL_REJECTED',
+      'SYSTEM_ALERT',
+      'SECURITY_ALERT',
+      'DISCIPLINARY_ALERT',
+      'DISCIPLINARY_RAISED',
+      'DISCIPLINARY_SERIOUS_ALERT',
+      'DISCIPLINARY_INVESTIGATION',
+      'DISCIPLINARY_NOTICE_ISSUED',
+      'DISCIPLINARY_RESPONSE_RECORDED',
+      'DISCIPLINARY_FORWARDED_SMT',
+      'DISCIPLINARY_FORWARDED_CEO',
+      'DISCIPLINARY_SMT_RECOMMENDED',
+      'DISCIPLINARY_DECISION_RECORDED'
+    ],
     default: 'SYSTEM_ALERT'
   },
   actionUrl: { 
@@ -30,7 +46,7 @@ const notificationSchema = new mongoose.Schema({
   },
   targetRole: {
     type: String,
-    enum: ['EMPLOYEE', 'MANAGER', 'HR_ADMIN', 'CEO', 'ICT_ADMIN'],
+    enum: ['EMPLOYEE', 'MANAGER', 'HR_ADMIN', 'CEO', 'ICT_ADMIN', 'EXECUTIVE', 'SMT'],
     required: true
   },
   isRead: { 
