@@ -7,57 +7,38 @@ import {
 import api from '../../../../lib/api';
 import EvidenceGallery, { EvidenceSourceFilter } from '../../../../components/EvidenceGallery';
 
-const DEFAULT_REFERRAL_CASE = {
-  _id: 'mock-1056',
-  caseCode: 'DC-1056',
-  hrWorkflowStatus: 'WITH_SMT',
-  employee: {
-    name: 'Morrison Depaune',
-    department: 'Operations',
-    location: 'Central Terminal'
-  },
-  offense: {
-    id: '10',
-    title: 'Insubordination — refusing a proper order or abusive language to supervisors',
-    fullText: 'Insubordination — refusing a proper order or abusive language to supervisors',
-    occurrence: '1st',
-    range: 'R → D'
-  },
-  assignedSmt: 'Litia Mara',
-  hrRecommendation: {
-    action: '[S3] 3-day suspension (unpaid)',
-    rationale: 'Second occurrence of insubordination. HR recommends a 3-day suspension and a final written warning on file.'
-  },
-  investigationSummary: 'Two witnesses confirm the instruction was given clearly and refused, followed by abusive language. A previous incident was raised informally last year.',
-  juryOfPeers: {
-    status: 'Partly substantiated',
-    recommends: 'S3',
-    panelNotes: 'Panel confirmed instructions were delivered clearly and abusive response occurred.',
-    members: [{ name: 'Panel Chair', role: 'Chair' }]
-  },
-  history: {
-    chargeDate: '2026-03-12',
-    manager: {
-      name: 'Line Manager',
-      date: '2026-03-12'
-    },
-    managerAction: '3-day suspension (unpaid)',
-    isSerious: false,
-    hrReviewDate: '2026-03-14',
-    hrNotes: 'Employee refused a direct lawful order from supervisor and used abusive language.',
-    discussionManager: 'Manager confirmed direct refusal of instruction in front of team.',
-    discussionEmployee: 'Employee stated they felt stressed and apologized for the tone.',
-    witnesses: [
-      { name: 'Nikson Garoa', statement: 'Instruction was given clearly and refused.' },
-      { name: 'Caroline Fritz', statement: 'Abusive language was used towards supervisor.' }
-    ],
-    evidence: 'Shift logs and supervisor email report.',
-    escalation: 'HR → SMT → CEO',
-    employeeResponse: 'Acknowledged incident with explanation.'
+const normalizeOffenceText = (str = '') =>
+  String(str || '').replace(/^\d+\.\s*/, '').trim().toLowerCase();
+
+const resolveDynamicRange = (rawCase, offenceFullText, occurrenceStr, dbOffences = []) => {
+  const directRange = rawCase?.offense?.range || rawCase?.offences?.[0]?.range;
+  if (directRange) return directRange;
+
+  const minAction = rawCase?.offense?.minRange || rawCase?.offences?.[0]?.rangeMin || rawCase?.offences?.[0]?.minAction;
+  const maxAction = rawCase?.offense?.maxRange || rawCase?.offences?.[0]?.rangeMax || rawCase?.offences?.[0]?.maxAction;
+  if (minAction && maxAction) {
+    return minAction === maxAction ? minAction : `${minAction} → ${maxAction}`;
   }
+
+  const targetNorm = normalizeOffenceText(offenceFullText);
+  if (targetNorm && Array.isArray(dbOffences) && dbOffences.length > 0) {
+    const matched = dbOffences.find((item) => {
+      const itemNorm = normalizeOffenceText(item?.offence || '');
+      return itemNorm && (itemNorm === targetNorm || targetNorm.includes(itemNorm) || itemNorm.includes(targetNorm));
+    });
+    if (matched) {
+      const occ = String(occurrenceStr || '').toLowerCase();
+      let rangeStr = matched.first || '';
+      if (occ.includes('2nd') || occ.includes('second')) rangeStr = matched.second || rangeStr;
+      else if (occ.includes('3rd') || occ.includes('third')) rangeStr = matched.third || rangeStr;
+      if (rangeStr) return rangeStr.replace(/->/g, '→');
+    }
+  }
+
+  return '';
 };
 
-const normalizeCase = (rawCase) => {
+const normalizeCase = (rawCase, dbOffences = []) => {
   const firstName = rawCase?.employee?.name
     ? rawCase.employee.name.split(' ')[0]
     : rawCase?.employeeId?.personalDetails?.firstName || 'Unknown';
@@ -74,10 +55,8 @@ const normalizeCase = (rawCase) => {
   const offenceCodeMatch = offenceFullText.match(/^(\d+)\.\s*(.*)$/);
   const offenceId = rawCase?.offense?.id || (offenceCodeMatch ? offenceCodeMatch[1] : '—');
   const offenceTitle = offenceCodeMatch ? offenceCodeMatch[2] : offenceFullText;
-
-  const minRange = rawCase?.offense?.minRange || primaryOffence?.minAction || 'R';
-  const maxRange = rawCase?.offense?.maxRange || primaryOffence?.maxAction || 'D';
-  const rangeDisplay = rawCase?.offense?.range || `${minRange} → ${maxRange}`;
+  const occurrenceStr = rawCase?.offense?.occurrence || primaryOffence?.occurrence || '1st';
+  const rangeDisplay = resolveDynamicRange(rawCase, offenceFullText, occurrenceStr, dbOffences);
 
   return {
     _id: rawCase._id,
@@ -99,7 +78,7 @@ const normalizeCase = (rawCase) => {
       id: offenceId,
       title: offenceTitle,
       fullText: offenceFullText,
-      occurrence: rawCase?.offense?.occurrence || primaryOffence?.occurrence || '1st',
+      occurrence: occurrenceStr,
       range: rangeDisplay
     },
     assignedSmt:
@@ -107,7 +86,7 @@ const normalizeCase = (rawCase) => {
       rawCase?.smtMemberName ||
       rawCase?.forwardedToSmtName ||
       rawCase?.smtMember ||
-      'Litia Mara',
+      'Unassigned',
     hrRecommendation: {
       action:
         rawCase?.hrRecommendation?.action ||
@@ -296,22 +275,21 @@ export default function SMTReferralsPage() {
     try {
       setLoading(true);
       setErrorMsg('');
-      const res = await api.get('/disciplinary/hr-queue');
-      const allCases = res.data?.data || [];
+      const [queueRes, offencesRes] = await Promise.all([
+        api.get('/disciplinary/hr-queue'),
+        api.get('/offences').catch(() => ({ data: { data: [] } }))
+      ]);
+      const allCases = queueRes.data?.data || [];
+      const dbOffences = Array.isArray(offencesRes.data?.data) ? offencesRes.data.data : [];
       const smtForwardedCases = allCases
         .filter((c) => c.hrWorkflowStatus === 'WITH_SMT')
-        .map(normalizeCase);
+        .map((c) => normalizeCase(c, dbOffences));
 
-      if (smtForwardedCases.length > 0) {
-        setCases(smtForwardedCases);
-      } else {
-        // Fallback demo referral case matching exact reference UI
-        setCases([DEFAULT_REFERRAL_CASE]);
-      }
+      setCases(smtForwardedCases);
     } catch (error) {
       console.error('Failed to fetch SMT referrals:', error);
-      // Fallback demo referral case so UI remains operational and previewable
-      setCases([DEFAULT_REFERRAL_CASE]);
+      setErrorMsg(error?.response?.data?.message || 'Failed to load SMT referrals.');
+      setCases([]);
     } finally {
       setLoading(false);
     }
@@ -337,14 +315,12 @@ export default function SMTReferralsPage() {
 
     setSubmitting(true);
     try {
-      if (selectedCase._id !== 'mock-1056') {
-        await api.post(`/disciplinary/${selectedCase._id}/smt-recommend`, {
-          action: recommendationData.action,
-          rationale: recommendationData.rationale.trim(),
-          forwardTo: 'CEO',
-          hrWorkflowStatus: 'WITH_CEO'
-        });
-      }
+      await api.post(`/disciplinary/${selectedCase._id}/smt-recommend`, {
+        action: recommendationData.action,
+        rationale: recommendationData.rationale.trim(),
+        forwardTo: 'CEO',
+        hrWorkflowStatus: 'WITH_CEO'
+      });
       setRecommendModalOpen(false);
       setSelectedCase(null);
       await fetchSmtReferrals();
@@ -443,9 +419,22 @@ export default function SMTReferralsPage() {
         )}
       </div>
 
+      {/* Error Banner */}
+      {errorMsg && (
+        <div className="mb-4 p-3 bg-rose-50 border border-rose-200 text-rose-700 rounded-xl text-xs font-medium flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>{errorMsg}</span>
+        </div>
+      )}
+
       {/* Cases List */}
       <div className="space-y-5">
-        {cases.map((c) => (
+        {cases.length === 0 ? (
+          <div className="bg-white border border-[#E2DDD4] rounded-xl p-10 text-center text-xs text-[#7C746C] shadow-xs">
+            No cases currently referred to SMT.
+          </div>
+        ) : (
+        cases.map((c) => (
           <div
             key={c._id || c.caseCode}
             className="bg-white border border-[#E2DDD4] rounded-xl shadow-xs overflow-hidden"
@@ -462,16 +451,20 @@ export default function SMTReferralsPage() {
 
             {/* Card Body */}
             <div className="px-6 py-4 space-y-2.5">
-              {/* Line 1: Occurrence and Range */}
-              <div className="text-[13px] text-[#7C746C] flex items-center gap-1.5 flex-wrap">
-                <span>Occurrence:</span>
-                <span className="text-slate-800 font-medium">
-                  {c.offense.occurrence ? c.offense.occurrence.replace(/occurrence/i, '').trim() : '1st'}
-                </span>
-                <span>—</span>
-                <span>range</span>
-                {renderRangeBadges(c.offense.range)}
-              </div>
+                {/* Line 1: Occurrence and Range */}
+                <div className="text-[13px] text-[#7C746C] flex items-center gap-1.5 flex-wrap">
+                  <span>Occurrence:</span>
+                  <span className="text-slate-800 font-medium">
+                    {c.offense.occurrence ? c.offense.occurrence.replace(/occurrence/i, '').trim() : '1st'}
+                  </span>
+                  {c.offense.range && (
+                    <>
+                      <span>—</span>
+                      <span>range</span>
+                      {renderRangeBadges(c.offense.range)}
+                    </>
+                  )}
+                </div>
 
               {/* Line 2: Assigned to */}
               <div className="text-[13px] text-[#7C746C]">
@@ -537,7 +530,8 @@ export default function SMTReferralsPage() {
               </button>
             </div>
           </div>
-        ))}
+        ))
+        )}
       </div>
 
       {/* Floating Help Button */}

@@ -7,45 +7,6 @@ import {
 } from 'lucide-react';
 import api from '../../../../../lib/api';
 
-const DEFAULT_CASES = [
-  {
-    _id: 'mock-1048',
-    caseId: 'DC-1048',
-    employeeName: 'Roddy Weital',
-    jobTitle: 'Desktop Support Officer',
-    offence: 'Ignoring safety precautions or not using safety clothing/equipment',
-    category: 'Safety',
-    action: 'S10 — 10-day suspension (unpaid)',
-    status: 'SUBMITTED_TO_HR',
-    hrWorkflowStatus: 'WITH_HR',
-    isSerious: true
-  },
-  {
-    _id: 'mock-1058',
-    caseId: 'DC-1058',
-    employeeName: 'Morrison Depaune',
-    jobTitle: 'Terminal Operator',
-    offence: 'Insubordination — refusing a proper order or abusive language to supervisors',
-    category: 'Conduct',
-    action: 'R — Written warning',
-    status: 'SUBMITTED_TO_HR',
-    hrWorkflowStatus: 'WITH_HR',
-    isSerious: false
-  },
-  {
-    _id: 'mock-1060',
-    caseId: 'DC-1060',
-    employeeName: 'Rhonald Manrique',
-    jobTitle: 'Project Engineer',
-    offence: 'Deliberate failure/delay in carrying out instructions (e.g. monthly reports)',
-    category: 'Performance',
-    action: 'R — Written warning',
-    status: 'DRAFT',
-    hrWorkflowStatus: 'DRAFT',
-    isSerious: false
-  }
-];
-
 export default function MyTeamDisciplinary() {
   const router = useRouter();
   
@@ -76,12 +37,12 @@ export default function MyTeamDisciplinary() {
         const fetchedProps = propRes.data?.data || [];
         const fetchedMasterItems = masterItemsRes.data?.data || [];
         
-        setCases(fetchedCases.length > 0 ? fetchedCases : DEFAULT_CASES);
+        setCases(Array.isArray(fetchedCases) ? fetchedCases : []);
         setProperties(Array.isArray(fetchedProps) ? fetchedProps : []);
         setMasterPropertyItems(Array.isArray(fetchedMasterItems) ? fetchedMasterItems : []);
       } catch (e) { 
         console.error(e); 
-        setCases(DEFAULT_CASES);
+        setCases([]);
         setProperties([]);
         setMasterPropertyItems([]);
       } finally { 
@@ -93,9 +54,7 @@ export default function MyTeamDisciplinary() {
   
   const submitToHR = async (caseId) => {
     try {
-      if (!caseId.startsWith('mock-')) {
-        await api.patch(`/disciplinary/${caseId}/submit`);
-      }
+      await api.patch(`/disciplinary/${caseId}/submit`);
       setCases(cases.map(c => c._id === caseId ? { ...c, status: 'SUBMITTED_TO_HR', hrWorkflowStatus: 'WITH_HR' } : c));
     } catch (e) {
       console.error("Error submitting case", e);
@@ -105,9 +64,7 @@ export default function MyTeamDisciplinary() {
   const deleteCase = async (caseId) => {
     if (!confirm('Are you sure you want to delete this draft?')) return;
     try {
-      if (!caseId.startsWith('mock-')) {
-        await api.delete(`/disciplinary/${caseId}`);
-      }
+      await api.delete(`/disciplinary/${caseId}`);
       setCases(cases.filter(c => c._id !== caseId));
     } catch (e) {
       console.error("Error deleting case", e);
@@ -116,9 +73,7 @@ export default function MyTeamDisciplinary() {
 
   const toggleFlag = async (caseId, currentSerious) => {
     try {
-      if (!caseId.startsWith('mock-')) {
-        await api.patch(`/disciplinary/${caseId}/toggle-serious`, { isSerious: !currentSerious });
-      }
+      await api.patch(`/disciplinary/${caseId}/toggle-serious`, { isSerious: !currentSerious });
       setCases(cases.map(c => c._id === caseId ? { ...c, isSerious: !currentSerious } : c));
     } catch (e) {
       console.error("Error toggling flag", e);
@@ -132,7 +87,7 @@ export default function MyTeamDisciplinary() {
   };
   
   const safeExtractJobTitle = (c) => {
-    return c.employeeId?.employmentDetails?.jobTitle || c.jobTitle || 'Terminal Operator';
+    return c.employeeId?.employmentDetails?.jobTitle || c.jobTitle || '—';
   };
 
   // Status Badge Renderer 
@@ -198,7 +153,7 @@ export default function MyTeamDisciplinary() {
   // Derive Dismissed Employees dynamically from real closed dismissal cases (if any not returned by /properties)
   const derivedProperties = cases
     .filter((c) => {
-      if (!c?._id || String(c._id).startsWith('mock-')) return false;
+      if (!c?._id) return false;
       const isClosed = c.status === 'CLOSED' || c.hrWorkflowStatus === 'CLOSED';
       const actionStr = String(c.finalAction || c.ceoDecision?.finalAction || '').trim();
       return isClosed && /(^D\b|dismissal)/i.test(actionStr);

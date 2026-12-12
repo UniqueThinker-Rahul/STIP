@@ -40,24 +40,8 @@ const {
 
 const { authGuard } = require('../middleware/auth');
 
-// Ensure uploads directory exists for file uploads
-const uploadDir = path.join(__dirname, '../uploads');
-if (!fs.existsSync(uploadDir)) {
-  fs.mkdirSync(uploadDir, { recursive: true });
-}
-
-// Configure Multer Storage with unique role identity prefix (LM- for Line Manager, HR- for HR Admin)
-const createDisciplinaryStorage = (rolePrefix = '') => multer.diskStorage({
-  destination: function (req, file, cb) {
-    cb(null, uploadDir);
-  },
-  filename: function (req, file, cb) {
-    const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1E9);
-    const sanitizedName = file.originalname.replace(/\s+/g, '-').replace(/[^a-zA-Z0-9.\-]/g, '');
-    cb(null, `${rolePrefix}${uniqueSuffix}-${sanitizedName}`);
-  }
-});
-
+// Store uploaded files strictly in memory so nothing is written to local disk/folders;
+// controllers stream buffers directly into MongoDB GridFS.
 const BLOCKED_UPLOAD_EXTENSIONS = new Set([
   '.exe', '.bat', '.cmd', '.sh', '.ps1', '.msi', '.dll', '.vbs',
   '.js', '.mjs', '.cjs', '.html', '.htm', '.svg', '.php', '.asp', '.aspx'
@@ -71,8 +55,8 @@ const disciplinaryFileFilter = function (req, file, cb) {
   cb(null, true);
 };
 
-const uploadLineManager = multer({
-  storage: createDisciplinaryStorage('LM-'),
+const uploadMemory = multer({
+  storage: multer.memoryStorage(),
   limits: {
     fileSize: 20 * 1024 * 1024, // 20 MB per file
     files: 10
@@ -80,14 +64,8 @@ const uploadLineManager = multer({
   fileFilter: disciplinaryFileFilter
 });
 
-const uploadHrAdmin = multer({
-  storage: createDisciplinaryStorage('HR-'),
-  limits: {
-    fileSize: 20 * 1024 * 1024, // 20 MB per file
-    files: 10
-  },
-  fileFilter: disciplinaryFileFilter
-});
+const uploadLineManager = uploadMemory;
+const uploadHrAdmin = uploadMemory;
 
 
 // ================= COUNSELLING ROUTES ================= //

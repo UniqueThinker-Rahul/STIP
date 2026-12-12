@@ -15,7 +15,7 @@ const getSystemConfigModel = () => {
   }
 };
 
-const PORTAL_BASE_URL = process.env.FRONTEND_URL || 'http://localhost:3000' || 'https://stipdash.vercel.app';
+const PORTAL_BASE_URL = (process.env.FRONTEND_URL || 'http://localhost:3000').split(',')[0].trim().replace(/\/$/, '') || 'http://localhost:3000';
 
 // 🚨 UPGRADE: Dynamically fetches SMTP settings from the database in real-time
 const createDynamicTransporter = async () => {
@@ -32,14 +32,23 @@ const createDynamicTransporter = async () => {
   }
 
   // Uses Database first, falls back to static .env if DB is empty
-  const host = dbConfig?.host || process.env.SMTP_HOST || 'smtp.titan.email';
+  const host = String(dbConfig?.host || process.env.SMTP_HOST || 'smtp.titan.email').trim();
   const port = Number(dbConfig?.port) || Number(process.env.SMTP_PORT) || 465;
-  const secure = dbConfig?.secure !== undefined ? dbConfig.secure : (process.env.SMTP_SECURE === 'true' || port === 465);
-  const user = dbConfig?.user || process.env.SMTP_USER;
-  const pass = dbConfig?.pass || process.env.SMTP_PASS;
+  const secure = typeof dbConfig?.secure === 'boolean'
+    ? dbConfig.secure
+    : (dbConfig?.secure !== undefined
+        ? String(dbConfig.secure).toLowerCase() === 'true'
+        : (process.env.SMTP_SECURE === 'true' || port === 465));
+  const user = String(dbConfig?.user || process.env.SMTP_USER || '').trim();
+  const rawPass = String(dbConfig?.pass || process.env.SMTP_PASS || '');
+  const pass = host.toLowerCase().includes('gmail') ? rawPass.replace(/\s+/g, '') : rawPass;
   
-  const fromName = dbConfig?.fromName || 'STIP Portal';
-  const fromEmail = dbConfig?.fromEmail || user;
+  const fromName = String(dbConfig?.fromName || 'STIP Portal').trim() || 'STIP Portal';
+  const fromEmail = String(dbConfig?.fromEmail || user).trim() || user;
+
+  if (!user || !pass) {
+    throw new Error('SMTP credentials (user/pass) are not configured.');
+  }
 
   const transporter = nodemailer.createTransport({
     host,
@@ -343,5 +352,6 @@ exports.sendDisciplinaryAlertEmail = async ({
     });
   } catch (error) {
     console.error('Error sending Disciplinary Alert email:', error.message || error);
+    throw error;
   }
 };

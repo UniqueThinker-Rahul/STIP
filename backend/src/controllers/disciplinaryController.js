@@ -7,6 +7,7 @@ const AuditLog = require('../models/AuditLog');
 const { Offence } = require('../models/Offence');
 const { ensureAndFetchPropertyItems } = require('./propertyController');
 const eventBus = require('../events/eventBus');
+const { saveUploadedEvidenceToDB, deleteEvidenceFromGridFS } = require('../utils/evidenceStorage');
 
 const MAX_CASES_PER_EMPLOYEE = 3;
 const SIX_MONTHS_MS = 180 * 24 * 60 * 60 * 1000;
@@ -275,6 +276,37 @@ const emitDisciplinaryNotification = ({
       const primaryOffence = Array.isArray(caseDoc.offences) && caseDoc.offences[0]?.offence
         ? caseDoc.offences[0].offence
         : 'Disciplinary Offence';
+      const primaryOccurrence = Array.isArray(caseDoc.offences) && caseDoc.offences[0]?.occurrence
+        ? caseDoc.offences[0].occurrence
+        : '';
+      const caseOffencesCount = Array.isArray(caseDoc.offences) && caseDoc.offences.length > 0
+        ? caseDoc.offences.length
+        : 1;
+
+      let exactEmployeeOffenceCount = caseOffencesCount;
+      if (caseDoc.employeeId) {
+        const empObjId = caseDoc.employeeId?._id || caseDoc.employeeId;
+        const refDate = caseDoc.dateRaised || caseDoc.createdAt || new Date();
+        const empCases = await DisciplinaryCase.find({
+          employeeId: empObjId,
+          status: { $ne: 'DRAFT' }
+        }).select('offences dateRaised createdAt').lean();
+
+        const activeCases = empCases.filter(
+          (c) => String(c._id) === String(caseDoc._id) || isWithinSixMonths(c, refDate)
+        );
+        const scopedCases = activeCases.length > 0 ? activeCases : empCases;
+        if (scopedCases.length > 0) {
+          exactEmployeeOffenceCount = scopedCases.reduce(
+            (sum, c) => sum + (Array.isArray(c.offences) && c.offences.length > 0 ? c.offences.length : 1),
+            0
+          );
+        }
+      }
+
+      const offenceCountDisplay = exactEmployeeOffenceCount > caseOffencesCount
+        ? `${exactEmployeeOffenceCount} (${caseOffencesCount} in this case${primaryOccurrence ? ` — ${primaryOccurrence}` : ''})`
+        : `${exactEmployeeOffenceCount}${primaryOccurrence ? ` (${primaryOccurrence})` : ''}`;
 
       eventBus.emit('DISCIPLINARY_EVENT', {
         senderId: senderId || undefined,
@@ -292,6 +324,7 @@ const emitDisciplinaryNotification = ({
           { label: 'Case ID', value: `<strong>${caseCode}</strong>` },
           { label: 'Employee', value: `${empName} (ID: ${empId})` },
           { label: 'Offence', value: primaryOffence },
+          { label: 'Offence Count', value: offenceCountDisplay },
           ...extraRows
         ],
         calloutHtml
@@ -395,8 +428,11 @@ exports.createCase = async (req, res) => {
       })
       : [];
 
-    // Extract saved filenames from Multer's req.files array
-    const attachedFiles = req.files ? req.files.map(file => file.filename) : [];
+    // Upload evidence buffers directly into MongoDB GridFS (no local disk storage)
+    const attachedFiles = await saveUploadedEvidenceToDB(req.files, 'LM-', {
+      caseEmployeeId: String(employeeId || ''),
+      uploadedBy: String(req.user.id || '')
+    });
     const evidenceDetails = attachedFiles.map(filename => ({
       filename,
       uploadedByRole: 'LINE_MANAGER',
@@ -447,8 +483,7 @@ exports.createCase = async (req, res) => {
         type: isSerious ? 'DISCIPLINARY_SERIOUS_ALERT' : 'DISCIPLINARY_RAISED',
         actionPath: '/dashboard/hr/disciplinary/queue',
         extraRows: [
-          { label: 'Severity', value: isSerious ? '<strong style="color:#DC2626;">SERIOUS OFFENCE</strong>' : 'Standard Case' },
-          { label: 'Offence Count', value: `${offenceCount}` }
+          { label: 'Severity', value: isSerious ? '<strong style="color:#DC2626;">SERIOUS OFFENCE</strong>' : 'Standard Case' }
         ]
       });
     }
@@ -636,6 +671,8 @@ exports.deleteDraft = async (req, res) => {
     if (!deletedCase) {
       return res.status(404).json({ success: false, message: 'Draft not found, already submitted, or unauthorized.' });
     }
+
+    await deleteEvidenceFromGridFS(deletedCase.attachedFiles || []);
 
     res.status(200).json({ success: true, message: 'Draft successfully deleted.' });
   } catch (error) {
@@ -881,9 +918,16 @@ exports.updateCase = async (req, res) => {
       });
     }
 
-    // Handle files: Keep old ones not deleted, and add new ones uploaded
+    // Handle files: Keep old ones not deleted, store newly uploaded buffers in MongoDB GridFS
     const retainedFiles = req.body.retainedFiles ? JSON.parse(req.body.retainedFiles) : [];
-    const newAttachedFiles = req.files ? req.files.map(file => file.filename) : [];
+    const removedFiles = (existingDraft.attachedFiles || []).filter(f => !retainedFiles.includes(f));
+    if (removedFiles.length > 0) {
+      await deleteEvidenceFromGridFS(removedFiles);
+    }
+    const newAttachedFiles = await saveUploadedEvidenceToDB(req.files, 'LM-', {
+      caseId: String(id),
+      uploadedBy: String(req.user.id || '')
+    });
     const existingHrFiles = Array.isArray(existingDraft.hrAdminEvidence) ? existingDraft.hrAdminEvidence : [];
     const lineManagerEvidence = [...retainedFiles.filter(f => !existingHrFiles.includes(f)), ...newAttachedFiles];
     const attachedFiles = Array.from(new Set([...lineManagerEvidence, ...existingHrFiles]));
@@ -1065,7 +1109,10 @@ exports.recordInvestigation = async (req, res) => {
       ? parsedWitnesses.filter(w => String(w?.name || '').trim() !== '')
       : [];
 
-    const newAttachedFiles = Array.isArray(req.files) ? req.files.map(file => file.filename) : [];
+    const newAttachedFiles = await saveUploadedEvidenceToDB(req.files, 'HR-', {
+      caseId: String(id),
+      uploadedBy: String(req.user.id || req.user._id || '')
+    });
     const newEvidenceDetails = newAttachedFiles.map(filename => ({
       filename,
       uploadedByRole: 'HR_ADMIN',
@@ -1967,6 +2014,7 @@ exports.deleteCaseByIctAdmin = async (req, res) => {
       || targetCase.employeeId?.name || 'Unknown Employee';
 
     await DisciplinaryCase.findByIdAndDelete(id);
+    await deleteEvidenceFromGridFS(targetCase.attachedFiles || []);
 
     // Audit log entry
     try {

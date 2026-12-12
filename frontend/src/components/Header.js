@@ -36,6 +36,7 @@ export default function Header({ setIsOpen, user }) {
   // Notification State
   const [notifications, setNotifications] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [profileData, setProfileData] = useState(null);
 
   // Dynamic Quarter State
   const [activeQuarterData, setActiveQuarterData] = useState({
@@ -81,11 +82,19 @@ export default function Header({ setIsOpen, user }) {
   useEffect(() => {
     const fetchHeaderData = async () => {
       try {
-        const [metricsRes, quartersRes, notifsRes] = await Promise.all([
+        const [metricsRes, quartersRes, notifsRes, meRes] = await Promise.all([
           api.get(`/company-metrics/${currentYear}`).catch(() => ({ data: { data: null } })),
           api.get('/quarters').catch(() => ({ data: { data: [] } })),
-          api.get('/notifications').catch(() => ({ data: { data: [] } }))
+          api.get('/notifications').catch(() => ({ data: { data: [] } })),
+          api.get('/auth/me').catch(() => ({ data: null }))
         ]);
+
+        if (meRes?.data?.data) {
+          setProfileData({
+            user: meRes.data.data,
+            activeRole: meRes.data.activeRole
+          });
+        }
 
         if (metricsRes.data?.data) {
           setMetrics({
@@ -130,11 +139,24 @@ export default function Header({ setIsOpen, user }) {
       }).catch(() => {});
     };
 
+    const refreshProfile = () => {
+      api.get('/auth/me').then(res => {
+        if (res.data?.data) {
+          setProfileData({
+            user: res.data.data,
+            activeRole: res.data.activeRole
+          });
+        }
+      }).catch(() => {});
+    };
+
     window.addEventListener('stip:refresh-notifications', refreshNotifications);
+    window.addEventListener('stip:refresh-profile', refreshProfile);
     const interval = setInterval(refreshNotifications, 30000);
 
     return () => {
       window.removeEventListener('stip:refresh-notifications', refreshNotifications);
+      window.removeEventListener('stip:refresh-profile', refreshProfile);
       clearInterval(interval);
     };
   }, []); 
@@ -195,11 +217,19 @@ export default function Header({ setIsOpen, user }) {
 
   const fName = user?.personalDetails?.firstName || user?.firstName || '';
   const lName = user?.personalDetails?.lastName || user?.lastName || '';
-  const email = user?.email || '';
-  
+  const role = user?.role || 'EMPLOYEE';
+  const activeEmailRole = profileData?.activeRole || role;
+  const notifEmails = profileData?.user?.personalDetails?.notificationEmails || user?.personalDetails?.notificationEmails || {};
+  const email =
+    notifEmails?.[activeEmailRole] ||
+    notifEmails?.[profileData?.user?.security?.role] ||
+    Object.values(notifEmails).find((val) => typeof val === 'string' && val.trim() !== '') ||
+    profileData?.user?.email ||
+    user?.email ||
+    '';
+
   const displayName = fName || lName ? `${fName} ${lName}`.trim() : (email.split('@')[0] || 'User');
   const greetingName = fName || (email.split('@')[0] || 'User');
-  const role = user?.role || 'EMPLOYEE';
   const init = fName ? fName[0].toUpperCase() : (displayName[0] || 'U').toUpperCase();
 
   const getGreeting = () => {

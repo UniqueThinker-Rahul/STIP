@@ -2,13 +2,12 @@
 
 import React, { useState, useEffect, useRef, Suspense } from 'react';
 import {
-  Paperclip, Plus, ChevronDown, Loader2, X, AlertTriangle
+  Paperclip, Plus, ChevronDown, Loader2, X, AlertTriangle, Trash2
 } from 'lucide-react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import api from '../../../../../lib/api';
 import EvidenceGallery, { EvidenceSourceFilter, getEvidenceUrl, getDisplayFileName } from '../../../../../components/EvidenceGallery';
 
-const MAX_CASES_PER_EMPLOYEE = 3;
 const SIX_MONTHS_MS = 180 * 24 * 60 * 60 * 1000;
 
 const ACTIONS = {
@@ -20,48 +19,49 @@ const ACTIONS = {
   D: "D — Dismissal"
 };
 
-const OFFENCES_DATA = [
-  { text: "1. Unexcused tardiness (late without good reason)", actionsByOccurrence: { 1: [ACTIONS.A], 2: [ACTIONS.R, ACTIONS.S3], 3: [ACTIONS.S10, ACTIONS.D] }, type: "Attendance" },
-  { text: "2. Unexcused or unauthorised absence (AWOL)", actionsByOccurrence: { 1: [ACTIONS.R, ACTIONS.S3], 2: [ACTIONS.S10, ACTIONS.S20], 3: [ACTIONS.D] }, type: "Attendance" },
-  { text: "3. Abandonment of position", actionsByOccurrence: { 1: [ACTIONS.D], 2: [ACTIONS.D], 3: [ACTIONS.D] }, type: "Attendance" },
-  { text: "4. Leaving assigned job during working hours without permission", actionsByOccurrence: { 1: [ACTIONS.A, ACTIONS.R], 2: [ACTIONS.S3, ACTIONS.S10], 3: [ACTIONS.S20, ACTIONS.D] }, type: "Attendance" },
-  { text: "5. Loafing, idleness, wasting time", actionsByOccurrence: { 1: [ACTIONS.A], 2: [ACTIONS.R, ACTIONS.S3], 3: [ACTIONS.S20, ACTIONS.D] }, type: "Performance" },
-  { text: "6. Careless or negligent workmanship causing waste or delay", actionsByOccurrence: { 1: [ACTIONS.A, ACTIONS.R], 2: [ACTIONS.R, ACTIONS.D], 3: [ACTIONS.D] }, type: "Performance" },
-  { text: "7. Traffic violation, reckless driving, improper vehicle operation", actionsByOccurrence: { 1: [ACTIONS.A, ACTIONS.R, ACTIONS.S3, ACTIONS.S10], 2: [ACTIONS.S10, ACTIONS.S20], 3: [ACTIONS.D] }, type: "Safety" },
-  { text: "8. Ignoring safety precautions or not using safety clothing/equipment", actionsByOccurrence: { 1: [ACTIONS.S10], 2: [ACTIONS.S10, ACTIONS.S20], 3: [ACTIONS.D] }, type: "Safety" },
-  { text: "9. Smoking in \"No Smoking\" areas; matches/lighters in explosive areas", actionsByOccurrence: { 1: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], 2: [ACTIONS.D], 3: [ACTIONS.D] }, type: "Safety" },
-  { text: "10. Carrying explosives, firearms or lethal weapons without authorisation", actionsByOccurrence: { 1: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], 2: [ACTIONS.D], 3: [ACTIONS.D] }, type: "Safety" },
-  { text: "11. Endangering the safety of, or injuring, other personnel", actionsByOccurrence: { 1: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], 2: [ACTIONS.S20, ACTIONS.D], 3: [ACTIONS.D] }, type: "Safety" },
-  { text: "12. Failure to report a personal injury or accident at work", actionsByOccurrence: { 1: [ACTIONS.A, ACTIONS.R], 2: [ACTIONS.A, ACTIONS.R], 3: [ACTIONS.R, ACTIONS.S3] }, type: "Safety" },
-  { text: "13. Deliberate failure/delay in carrying out instructions (e.g. monthly reports)", actionsByOccurrence: { 1: [ACTIONS.R, ACTIONS.S3], 2: [ACTIONS.S10, ACTIONS.D], 3: [ACTIONS.D] }, type: "Performance" },
-  { text: "14. Sleeping on duty (public safety NOT endangered)", actionsByOccurrence: { 1: [ACTIONS.A, ACTIONS.R, ACTIONS.S3, ACTIONS.S10], 2: [ACTIONS.R, ACTIONS.S10], 3: [ACTIONS.D] }, type: "Performance" },
-  { text: "15. Physical/verbal abuse, disrespect, gossip, insulting language, defamation", actionsByOccurrence: { 1: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], 2: [ACTIONS.S20, ACTIONS.D], 3: [ACTIONS.D] }, type: "Conduct" },
-  { text: "16. Excessive/improper personal use of Company equipment (phone, PC, email, internet)", actionsByOccurrence: { 1: [ACTIONS.A, ACTIONS.R], 2: [ACTIONS.R, ACTIONS.S3], 3: [ACTIONS.S3, ACTIONS.S10] }, type: "Performance" },
-  { text: "17. Outside employment or financial interest without CEO approval", actionsByOccurrence: { 1: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], 2: [ACTIONS.S10, ACTIONS.D], 3: [ACTIONS.D] }, type: "Conflict of Interest" },
-  { text: "18. Outside activities/relationships creating a conflict of interest", actionsByOccurrence: { 1: [ACTIONS.A, ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], 2: [ACTIONS.S3, ACTIONS.D], 3: [ACTIONS.D] }, type: "Conflict of Interest" },
-  { text: "19. Unauthorised access/disclosure/misuse of confidential info or PII", actionsByOccurrence: { 1: [ACTIONS.A, ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], 2: [ACTIONS.S3, ACTIONS.D], 3: [ACTIONS.D] }, type: "Conflict of Interest" },
-  { text: "20. Inappropriate fraternisation (abuse of chain-of-command relationships)", actionsByOccurrence: { 1: [ACTIONS.D], 2: [ACTIONS.D], 3: [ACTIONS.D] }, type: "Conduct" },
-  { text: "21. Insubordination — refusing a proper order or abusive language to supervisors", actionsByOccurrence: { 1: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], 2: [ACTIONS.S20, ACTIONS.D], 3: [ACTIONS.D] }, type: "Conduct" },
-  { text: "22. Reporting for / being on duty under the influence of intoxicants", actionsByOccurrence: { 1: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], 2: [ACTIONS.S10, ACTIONS.D], 3: [ACTIONS.S20, ACTIONS.D] }, type: "Conduct" },
-  { text: "23. Giving or selling intoxicants to others on Company premises", actionsByOccurrence: { 1: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], 2: [ACTIONS.S20, ACTIONS.D], 3: [ACTIONS.D] }, type: "Conduct" },
-  { text: "24. Gambling or unlawful betting on Company premises", actionsByOccurrence: { 1: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20], 2: [ACTIONS.S20, ACTIONS.D], 3: [ACTIONS.D] }, type: "Conduct" },
-  { text: "25. Promotion of gambling on Company premises", actionsByOccurrence: { 1: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], 2: [ACTIONS.S20, ACTIONS.D], 3: [ACTIONS.D] }, type: "Conduct" },
-  { text: "26. Indebtedness — not paying just financial obligations to the Company in good faith", actionsByOccurrence: { 1: [ACTIONS.A], 2: [ACTIONS.A, ACTIONS.R], 3: [ACTIONS.R, ACTIONS.D] }, type: "Conduct" },
-  { text: "27. Actual or attempted theft of Company or personal property", actionsByOccurrence: { 1: [ACTIONS.D], 2: [ACTIONS.D], 3: [ACTIONS.D] }, type: "Integrity" },
-  { text: "28. Falsifying attendance records (for self or another)", actionsByOccurrence: { 1: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], 2: [ACTIONS.S20, ACTIONS.D], 3: [ACTIONS.D] }, type: "Integrity" },
-  { text: "29. Falsification/concealment of material facts; forging records; false info", actionsByOccurrence: { 1: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], 2: [ACTIONS.S20, ACTIONS.D], 3: [ACTIONS.D] }, type: "Integrity" },
-  { text: "30. Loss, damage or unauthorised use of Company property", actionsByOccurrence: { 1: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], 2: [ACTIONS.S20, ACTIONS.D], 3: [ACTIONS.D] }, type: "Conduct" },
-  { text: "31. Wilful unofficial use of Company vehicle", actionsByOccurrence: { 1: [ACTIONS.S20, ACTIONS.D], 2: [ACTIONS.D], 3: [ACTIONS.D] }, type: "Conduct" },
-  { text: "32. Borrowing from a subordinate; borrowing/lending over $20 on premises", actionsByOccurrence: { 1: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], 2: [ACTIONS.D], 3: [ACTIONS.D] }, type: "Conduct" },
-  { text: "33. Soliciting contributions / promoting unendorsed campaigns on premises", actionsByOccurrence: { 1: [ACTIONS.A, ACTIONS.R, ACTIONS.S3], 2: [ACTIONS.S10, ACTIONS.D], 3: [ACTIONS.D] }, type: "Conduct" },
-  { text: "34. Selling tickets, goods, commodities or services on Company premises", actionsByOccurrence: { 1: [ACTIONS.A, ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], 2: [ACTIONS.S10, ACTIONS.D], 3: [ACTIONS.D] }, type: "Conduct" },
-  { text: "35. Accepting/soliciting gifts or gratuities from those doing business with Company", actionsByOccurrence: { 1: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], 2: [ACTIONS.D], 3: [ACTIONS.D] }, type: "Integrity" },
-  { text: "36. Engaging in black-market activity (e.g. selling Company fuel privately)", actionsByOccurrence: { 1: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], 2: [ACTIONS.D], 3: [ACTIONS.D] }, type: "Integrity" },
-  { text: "37. Accepting bribes or improper payments for favourable treatment", actionsByOccurrence: { 1: [ACTIONS.D], 2: [ACTIONS.D], 3: [ACTIONS.D] }, type: "Integrity" },
-  { text: "38. Misconduct off duty (where it creates risk to safety, operations or trust)", actionsByOccurrence: { 1: [ACTIONS.A, ACTIONS.R], 2: [ACTIONS.S3, ACTIONS.D], 3: [ACTIONS.D] }, type: "Conduct" },
-  { text: "39. Refusal to testify or furnish information in Company investigations", actionsByOccurrence: { 1: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], 2: [ACTIONS.D], 3: [ACTIONS.D] }, type: "Integrity" },
-  { text: "40. Failure of security directives; failure to safeguard sensitive information", actionsByOccurrence: { 1: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], 2: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D], 3: [ACTIONS.R, ACTIONS.S3, ACTIONS.S10, ACTIONS.S20, ACTIONS.D] }, type: "Integrity" }
-];
+const ACTION_ORDER = ['A', 'R', 'S3', 'S10', 'S20', 'D'];
+
+const parseActionsFromRule = (ruleStr) => {
+  if (!ruleStr || typeof ruleStr !== 'string') return [];
+  const cleaned = ruleStr.trim();
+  if (ACTIONS[cleaned]) return [ACTIONS[cleaned]];
+
+  const rangeMatch = cleaned.match(/^([A-Z0-9]+)\s*(?:->|→|-|to)\s*([A-Z0-9]+)$/i);
+  if (rangeMatch) {
+    const startCode = rangeMatch[1].toUpperCase();
+    const endCode = rangeMatch[2].toUpperCase();
+    const startIdx = ACTION_ORDER.indexOf(startCode);
+    const endIdx = ACTION_ORDER.indexOf(endCode);
+    if (startIdx !== -1 && endIdx !== -1 && startIdx <= endIdx) {
+      return ACTION_ORDER.slice(startIdx, endIdx + 1).map(code => ACTIONS[code]).filter(Boolean);
+    }
+  }
+
+  const tokens = cleaned.split(/[,/|]+/).map(t => t.trim().toUpperCase()).filter(Boolean);
+  const mapped = tokens.map(code => ACTIONS[code]).filter(Boolean);
+  return mapped.length > 0 ? mapped : [];
+};
+
+const formatDynamicOffenceOption = (item) => {
+  if (!item) return '';
+  if (typeof item === 'string') return item;
+  const title = item.offence || item.text || '';
+  if (!title) return '';
+  return item.id != null ? `${item.id}. ${title}` : title;
+};
+
+const buildOffenceEntry = (item) => {
+  const text = formatDynamicOffenceOption(item);
+  return {
+    text,
+    type: item.category || item.type || 'Conduct',
+    actionsByOccurrence: {
+      1: parseActionsFromRule(item.first),
+      2: parseActionsFromRule(item.second),
+      3: parseActionsFromRule(item.third)
+    }
+  };
+};
 
 const isWithinSixMonths = (caseRecord, referenceDateStr) => {
   const rawDate = caseRecord?.dateRaised || caseRecord?.createdAt;
@@ -81,7 +81,7 @@ const isWithinSixMonths = (caseRecord, referenceDateStr) => {
 const normalizeOffenceText = (str = '') =>
   String(str || '').replace(/^\d+\.\s*/, '').trim().toLowerCase();
 
-const getOccurrenceNumber = (offenceText, qualifyingCasesList, refDateStr) => {
+const getOccurrenceNumber = (offenceText, qualifyingCasesList, refDateStr, sameCasePriorCount = 0) => {
   if (!offenceText) return 1;
   const targetNorm = normalizeOffenceText(offenceText);
   const priorCount = (qualifyingCasesList || []).filter(c =>
@@ -89,20 +89,47 @@ const getOccurrenceNumber = (offenceText, qualifyingCasesList, refDateStr) => {
     Array.isArray(c.offences) &&
     c.offences.some(o => normalizeOffenceText(o?.offence) === targetNorm)
   ).length;
-  return Math.min(priorCount + 1, 3);
+  return priorCount + sameCasePriorCount + 1;
 };
 
 const getOccurrenceLabel = (num) => {
-  if (num <= 1) return '1st occurrence';
-  if (num === 2) return '2nd occurrence';
-  return '3rd occurrence';
+  const n = Math.max(Number(num) || 1, 1);
+  if (n === 1) return '1st occurrence';
+  if (n === 2) return '2nd occurrence';
+  if (n === 3) return '3rd occurrence';
+  return `${n}th occurrence`;
 };
 
-const getActionsForOffenceAndOccurrence = (offenceText, occurrenceNum) => {
-  const matchedOffence = OFFENCES_DATA.find(o => o.text === offenceText);
+const getActionsForOffenceAndOccurrence = (offenceText, occurrenceNum, offencesCatalog = []) => {
+  const matchedOffence = offencesCatalog.find(o => o.text === offenceText);
   if (!matchedOffence || !matchedOffence.actionsByOccurrence) return [];
-  const tier = Math.min(Math.max(Number(occurrenceNum) || 1, 1), 3);
+  const occ = Math.max(Number(occurrenceNum) || 1, 1);
+  if (matchedOffence.actionsByOccurrence[occ]) {
+    return matchedOffence.actionsByOccurrence[occ];
+  }
+  const tier = Math.min(occ, 3);
   return matchedOffence.actionsByOccurrence[tier] || [];
+};
+
+const formatAuditTrail = (auditTrail, fallbackText) => {
+  if (!auditTrail) return fallbackText;
+  const formatEntry = (entry) => {
+    if (typeof entry === 'string') return entry;
+    if (!entry || typeof entry !== 'object') return '';
+    const timePart = entry.timestamp ? new Date(entry.timestamp).toISOString().replace('T', ' ').slice(0, 16) : '';
+    const actorPart = [entry.actorName, entry.actorRole].filter(Boolean).join(' — ');
+    const actionPart = entry.action || '';
+    const detailsPart = typeof entry.details === 'string'
+      ? entry.details
+      : (entry.details ? JSON.stringify(entry.details) : '');
+    return [timePart, actorPart, actionPart, detailsPart].filter(Boolean).join(' • ');
+  };
+
+  if (Array.isArray(auditTrail)) {
+    const formatted = auditTrail.map(formatEntry).filter(Boolean);
+    return formatted.length > 0 ? formatted.join(' | ') : fallbackText;
+  }
+  return formatEntry(auditTrail) || fallbackText;
 };
 
 function RaiseCaseForm() {
@@ -113,6 +140,7 @@ function RaiseCaseForm() {
   const [showInfoBox, setShowInfoBox] = useState(true);
   const [showTitleTooltip, setShowTitleTooltip] = useState(false);
   const [employees, setEmployees] = useState([]);
+  const [offencesData, setOffencesData] = useState([]);
   const [isEmployeeDropdownOpen, setIsEmployeeDropdownOpen] = useState(false);
   const [isLoadingEmployees, setIsLoadingEmployees] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -138,18 +166,18 @@ function RaiseCaseForm() {
 
   const dropdownRef = useRef(null);
 
-  const isFourthCaseBlocked =
-    Boolean(selectedEmployee) &&
-    !editId &&
-    qualifyingCases.length >= MAX_CASES_PER_EMPLOYEE;
-
-  const recalculateOffencesForCases = (currentOffences, activeQualifyingCases, refDateStr) => {
+  const recalculateOffencesForCases = (currentOffences, activeQualifyingCases, refDateStr, catalog = offencesData) => {
+    const seenCounts = {};
     return currentOffences.map(off => {
       if (!off.offence) {
         return { ...off, occurrence: '1st occurrence', action: '' };
       }
-      const occNum = getOccurrenceNumber(off.offence, activeQualifyingCases, refDateStr);
-      const allowedActions = getActionsForOffenceAndOccurrence(off.offence, occNum);
+      const normKey = normalizeOffenceText(off.offence);
+      const sameCasePriorCount = seenCounts[normKey] || 0;
+      seenCounts[normKey] = sameCasePriorCount + 1;
+
+      const occNum = getOccurrenceNumber(off.offence, activeQualifyingCases, refDateStr, sameCasePriorCount);
+      const allowedActions = getActionsForOffenceAndOccurrence(off.offence, occNum, catalog);
       const nextAction = allowedActions.includes(off.action)
         ? off.action
         : (allowedActions.length === 1 ? allowedActions[0] : '');
@@ -160,6 +188,18 @@ function RaiseCaseForm() {
         action: nextAction
       };
     });
+  };
+
+  const fetchOffences = async () => {
+    try {
+      const res = await api.get('/offences').catch(() => ({ data: { data: [] } }));
+      const list = Array.isArray(res.data?.data) ? res.data.data : [];
+      const mapped = list.map(buildOffenceEntry).filter(o => o.text);
+      setOffencesData(mapped);
+      setOffences(prev => recalculateOffencesForCases(prev, qualifyingCases, dateRaised, mapped));
+    } catch (error) {
+      console.error("Failed to load offences", error);
+    }
   };
 
   const fetchTeamMembers = async () => {
@@ -195,6 +235,7 @@ function RaiseCaseForm() {
 
   useEffect(() => {
     setIsLoadingEmployees(true);
+    fetchOffences();
     fetchTeamMembers();
 
     const handleClickOutside = (event) => {
@@ -214,7 +255,10 @@ function RaiseCaseForm() {
         if (data) {
           const emp = employees.find(e => e._id === (data.employeeId?._id || data.employeeId));
           if (emp) setSelectedEmployee(emp);
-          setOffences(data.offences && data.offences.length > 0 ? data.offences : [{ id: 1, offence: '', action: '', occurrence: '1st occurrence' }]);
+          const loadedOffences = data.offences && data.offences.length > 0
+            ? data.offences
+            : [{ id: 1, offence: '', action: '', occurrence: '1st occurrence' }];
+          setOffences(recalculateOffencesForCases(loadedOffences, qualifyingCases, dateRaised, offencesData));
           setDateRaised(data.dateRaised ? new Date(data.dateRaised).toISOString().split('T')[0] : '2026-06-21');
           setStatement(data.statement || '');
           setIsSerious(data.isSerious || false);
@@ -222,7 +266,7 @@ function RaiseCaseForm() {
         }
       }).catch(err => console.error("Error fetching draft case for editing", err));
     }
-  }, [editId, employees]);
+  }, [editId, employees, offencesData]);
 
   useEffect(() => {
     if (selectedEmployee) {
@@ -234,7 +278,7 @@ function RaiseCaseForm() {
           const closed = withinSixMonths.filter(c => c.status === 'CLOSED' || c.status === 'RESOLVED');
           setEmployeeCases({ open, closed });
           setQualifyingCases(withinSixMonths);
-          setOffences(prev => recalculateOffencesForCases(prev, withinSixMonths, dateRaised));
+          setOffences(prev => recalculateOffencesForCases(prev, withinSixMonths, dateRaised, offencesData));
         })
         .catch(() => {
           setEmployeeCases({ open: [], closed: [] });
@@ -243,42 +287,38 @@ function RaiseCaseForm() {
     } else {
       setEmployeeCases({ open: [], closed: [] });
       setQualifyingCases([]);
+      setOffences(prev => recalculateOffencesForCases(prev, [], dateRaised, offencesData));
     }
   }, [selectedEmployee, dateRaised]);
 
   const handleAddOffence = () => {
-    setOffences([...offences, { id: offences.length + 1, offence: '', action: '', occurrence: '1st occurrence' }]);
+    const nextId = offences.reduce((max, o) => Math.max(max, Number(o.id) || 0), 0) + 1;
+    const nextList = [...offences, { id: nextId, offence: '', action: '', occurrence: '1st occurrence' }];
+    setOffences(recalculateOffencesForCases(nextList, qualifyingCases, dateRaised, offencesData));
+  };
+
+  const handleRemoveOffence = (id) => {
+    if (offences.length <= 1) return;
+    const filtered = offences.filter(off => (off.id || off._id) !== id);
+    setOffences(recalculateOffencesForCases(filtered, qualifyingCases, dateRaised, offencesData));
   };
 
   const handleUpdateOffence = (id, field, value) => {
-    setOffences(offences.map(off => {
-      if (off.id === id || off._id === id) {
-        const updatedOff = { ...off, [field]: value };
-
-        if (field === 'offence') {
-          if (value) {
-            const occNum = getOccurrenceNumber(value, qualifyingCases, dateRaised);
-            updatedOff.occurrence = getOccurrenceLabel(occNum);
-            const allowedActions = getActionsForOffenceAndOccurrence(value, occNum);
-            if (allowedActions.length === 1) {
-              updatedOff.action = allowedActions[0];
-            } else if (!allowedActions.includes(updatedOff.action)) {
-              updatedOff.action = '';
-            }
-          } else {
-            updatedOff.occurrence = '1st occurrence';
-            updatedOff.action = '';
-          }
-        }
-        return updatedOff;
+    const updated = offences.map(off => {
+      if ((off.id || off._id) === id) {
+        return { ...off, [field]: value };
       }
       return off;
-    }));
+    });
+    setOffences(recalculateOffencesForCases(updated, qualifyingCases, dateRaised, offencesData));
   };
 
   const handleFileUpload = (e) => {
-    const uploadedFiles = Array.from(e.target.files);
-    setFiles([...files, ...uploadedFiles]);
+    const uploadedFiles = Array.from(e.target.files || []);
+    if (uploadedFiles.length > 0) {
+      setFiles((prev) => [...prev, ...uploadedFiles]);
+    }
+    e.target.value = '';
   };
 
   const removeExistingFile = (fileName) => {
@@ -292,10 +332,6 @@ function RaiseCaseForm() {
   const handleSubmit = async (isDraft) => {
     if (!selectedEmployee) {
       alert("Please select an employee first.");
-      return;
-    }
-    if (!isDraft && isFourthCaseBlocked) {
-      alert("A 4th disciplinary case cannot be created for this employee within the 6-month window.");
       return;
     }
     if (!statement.trim()) {
@@ -323,12 +359,14 @@ function RaiseCaseForm() {
         formData.append('files', file);
       });
 
+      const multipartConfig = { headers: { 'Content-Type': undefined } };
+
       if (editId) {
-        await api.put(`/disciplinary/${editId}`, formData);
+        await api.put(`/disciplinary/${editId}`, formData, multipartConfig);
         alert(isDraft ? "Draft successfully updated!" : "Case updated and submitted to HR!");
         router.push('/dashboard/manager/disciplinary/team');
       } else {
-        await api.post('/disciplinary', formData);
+        await api.post('/disciplinary', formData, multipartConfig);
         alert(isDraft ? "Draft successfully saved to Database!" : "Case officially submitted to HR Database!");
 
         setSelectedEmployee(null);
@@ -505,13 +543,6 @@ function RaiseCaseForm() {
         {/* Selected Employee Running/Past Cases Status Card */}
         {selectedEmployee && (
           <div className="mb-6 space-y-3">
-            {isFourthCaseBlocked && (
-              <div className="bg-[#FFF5F5] border border-[#FECACA] rounded-lg p-4 text-xs font-bold text-red-800 flex items-center gap-2">
-                <AlertTriangle size={15} className="text-red-600 shrink-0" />
-                Maximum of {MAX_CASES_PER_EMPLOYEE} cases reached within the last 6 months for this employee — a 4th case cannot be created.
-              </div>
-            )}
-
             {employeeCases.open.length > 0 && (
               <div className="bg-[#FFF5F5] border border-[#FECACA] rounded-lg p-4">
                 <div className="text-xs font-bold text-red-800 mb-1 flex items-center gap-2">
@@ -582,12 +613,28 @@ function RaiseCaseForm() {
 
           <div className="space-y-4">
             {offences.map((off, index) => {
-              const occNum = off.offence ? getOccurrenceNumber(off.offence, qualifyingCases, dateRaised) : 1;
-              const availableActions = off.offence ? getActionsForOffenceAndOccurrence(off.offence, occNum) : [];
+              const rowId = off.id || off._id;
+              const normKey = normalizeOffenceText(off.offence);
+              const sameCasePriorCount = off.offence
+                ? offences.slice(0, index).filter(prevOff => normalizeOffenceText(prevOff.offence) === normKey).length
+                : 0;
+              const occNum = off.offence ? getOccurrenceNumber(off.offence, qualifyingCases, dateRaised, sameCasePriorCount) : 1;
+              const availableActions = off.offence ? getActionsForOffenceAndOccurrence(off.offence, occNum, offencesData) : [];
 
               return (
-                <div key={off.id || off._id || index} className="border border-[#E2DDD4] rounded-lg p-4 bg-white shadow-2xs">
-                  <h3 className="text-xs font-bold text-[#0D2B55] mb-3">Offence {index + 1}</h3>
+                <div key={rowId || index} className="border border-[#E2DDD4] rounded-lg p-4 bg-white shadow-2xs">
+                  <div className="flex items-center justify-between mb-3">
+                    <h3 className="text-xs font-bold text-[#0D2B55]">Offence {index + 1}</h3>
+                    {offences.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveOffence(rowId)}
+                        className="text-xs text-red-600 hover:text-red-800 font-semibold flex items-center gap-1 cursor-pointer"
+                      >
+                        <Trash2 size={13} /> Remove
+                      </button>
+                    )}
+                  </div>
 
                   {off.offence && (
                     <div className="mb-3 text-xs inline-flex items-center bg-[#FAF8F4] text-slate-700 px-2.5 py-1 rounded border border-[#E2DDD4]">
@@ -601,10 +648,10 @@ function RaiseCaseForm() {
                       <select
                         className="w-full border border-[#D5CEBF] rounded-md p-2 text-xs focus:ring-[#0D2B55] focus:border-[#0D2B55] truncate bg-white shadow-2xs text-slate-800"
                         value={off.offence}
-                        onChange={(e) => handleUpdateOffence(off.id || off._id, 'offence', e.target.value)}
+                        onChange={(e) => handleUpdateOffence(rowId, 'offence', e.target.value)}
                       >
                         <option value="">— Select offence —</option>
-                        {OFFENCES_DATA.map((offenceItem, i) => (
+                        {offencesData.map((offenceItem, i) => (
                           <option key={i} value={offenceItem.text}>{offenceItem.text}</option>
                         ))}
                       </select>
@@ -614,7 +661,7 @@ function RaiseCaseForm() {
                       <select
                         className="w-full border border-[#D5CEBF] rounded-md p-2 text-xs focus:ring-[#0D2B55] focus:border-[#0D2B55] bg-white shadow-2xs text-slate-800 disabled:bg-slate-50"
                         value={off.action}
-                        onChange={(e) => handleUpdateOffence(off.id || off._id, 'action', e.target.value)}
+                        onChange={(e) => handleUpdateOffence(rowId, 'action', e.target.value)}
                         disabled={!off.offence}
                       >
                         <option value="">— Select action —</option>
@@ -728,7 +775,7 @@ function RaiseCaseForm() {
           <button
             type="button"
             onClick={() => handleSubmit(false)}
-            disabled={isSubmitting || isFourthCaseBlocked}
+            disabled={isSubmitting}
             className="bg-[#0D2B55] hover:bg-[#153B70] text-white text-xs font-bold px-5 py-2.5 rounded-lg shadow-sm flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {isSubmitting ? <Loader2 size={14} className="animate-spin" /> : null}
@@ -793,7 +840,7 @@ function RaiseCaseForm() {
                     {viewingCase.offences?.[0]?.offence || '16. Excessive/improper personal use of Company equipment (phone, PC, email, internet)'}
                   </h4>
                   <div className="text-[11px] text-slate-500 flex items-center gap-1.5 flex-wrap">
-                    {OFFENCES_DATA.find(o => o.text === viewingCase.offences?.[0]?.offence)?.type || 'Performance'} &bull; {viewingCase.offences?.[0]?.occurrence || '1st occurrence'} &bull; range
+                    {offencesData.find(o => o.text === viewingCase.offences?.[0]?.offence)?.type || 'Performance'} &bull; {viewingCase.offences?.[0]?.occurrence || '1st occurrence'} &bull; range
                     <span className="bg-[#E0E7FF] text-[#4F46E5] font-bold px-1.5 py-0.5 rounded text-[10px]">A</span>
                     <span className="text-slate-400">&rarr;</span>
                     <span className="bg-[#FEF9C3] text-[#CA8A04] font-bold px-1.5 py-0.5 rounded text-[10px]">R</span>
@@ -892,7 +939,10 @@ function RaiseCaseForm() {
               {/* 9. Audit trail */}
               <ModalSection number="9" title="Audit trail">
                 <div className="text-slate-600 text-xs">
-                  {viewingCase.auditTrail || `${formatDateString(viewingCase.createdAt || viewingCase.dateRaised)} &bull; Line Manager — Raised case`}
+                  {formatAuditTrail(
+                    viewingCase.auditTrail,
+                    `${formatDateString(viewingCase.createdAt || viewingCase.dateRaised)} • Line Manager — Raised case`
+                  )}
                 </div>
               </ModalSection>
 

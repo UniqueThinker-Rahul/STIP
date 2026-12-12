@@ -14,15 +14,33 @@ const {
 
 // --- HELPER FUNCTION: Bulletproof Email Extraction ---
 const extractEmailSafe = (user, roleContext) => {
-  let email = null;
-  if (user.personalDetails && user.personalDetails.notificationEmails) {
-    if (typeof user.personalDetails.notificationEmails.get === 'function') {
-      email = user.personalDetails.notificationEmails.get(roleContext);
-    } else {
-      email = user.personalDetails.notificationEmails[roleContext];
-    }
+  const notifEmails = user?.personalDetails?.notificationEmails;
+  const readEmail = (key) => {
+    if (!notifEmails || !key) return null;
+    const val = typeof notifEmails.get === 'function'
+      ? notifEmails.get(key)
+      : notifEmails[key];
+    return typeof val === 'string' && val.includes('@') ? val.trim() : null;
+  };
+
+  let email = readEmail(roleContext);
+  if (!email && user?.security?.role) {
+    email = readEmail(user.security.role);
   }
-  return email || user.username; 
+  if (!email) {
+    email = readEmail('EMPLOYEE');
+  }
+  if (!email && notifEmails) {
+    const values = typeof notifEmails.values === 'function'
+      ? Array.from(notifEmails.values())
+      : Object.values(notifEmails);
+    const fallback = values.find((v) => typeof v === 'string' && v.includes('@'));
+    if (fallback) email = fallback.trim();
+  }
+  if (!email && typeof user?.email === 'string' && user.email.includes('@')) {
+    email = user.email.trim();
+  }
+  return email || user?.username;
 };
 
 
@@ -253,18 +271,20 @@ eventBus.on('DISCIPLINARY_EVENT', async (data) => {
 
     if (!targetRole || !title || !message) return;
 
+    console.log(`\n📧 [EVENT SYSTEM] Processing DISCIPLINARY_EVENT (${type} -> ${targetRole})...`);
+
     let recipients = [];
     const validIds = (Array.isArray(recipientIds) ? recipientIds : []).filter(Boolean);
 
     if (validIds.length > 0) {
       recipients = await User.find({
         _id: { $in: validIds },
-        'employmentDetails.isActive': true,
+        'employmentDetails.isActive': { $ne: false },
         'employmentDetails.isDeleted': { $ne: true }
       });
     } else if (recipientRole) {
       recipients = await User.find({
-        'employmentDetails.isActive': true,
+        'employmentDetails.isActive': { $ne: false },
         'employmentDetails.isDeleted': { $ne: true },
         $or: [
           { 'security.role': recipientRole },
@@ -273,9 +293,12 @@ eventBus.on('DISCIPLINARY_EVENT', async (data) => {
       });
     }
 
-    if (!recipients || recipients.length === 0) return;
+    if (!recipients || recipients.length === 0) {
+      console.log(`   -> 🟡 NO RECIPIENTS matched for targetRole=${targetRole}`);
+      return;
+    }
 
-    const baseFrontend = (process.env.FRONTEND_URL || 'http://localhost:3000').replace(/\/$/, '');
+    const baseFrontend = (process.env.FRONTEND_URL || 'http://localhost:3000').split(',')[0].trim().replace(/\/$/, '') || 'http://localhost:3000';
     const normalizedPath = actionPath
       ? (actionPath.startsWith('/') ? actionPath : `/${actionPath}`)
       : '';
@@ -288,15 +311,20 @@ eventBus.on('DISCIPLINARY_EVENT', async (data) => {
       if (seenIds.has(uid)) continue;
       seenIds.add(uid);
 
-      await Notification.create({
-        recipient: user._id,
-        sender: senderId || undefined,
-        title,
-        message,
-        type,
-        actionUrl: fullActionUrl || normalizedPath,
-        targetRole
-      });
+      try {
+        await Notification.create({
+          recipient: user._id,
+          sender: senderId || undefined,
+          title,
+          message,
+          type,
+          actionUrl: fullActionUrl || normalizedPath,
+          targetRole
+        });
+        console.log(`   -> 🔔 SUCCESS: Bell Notification saved for ${user.personalDetails?.firstName || user.employeeId} (${targetRole})`);
+      } catch (notifErr) {
+        console.error(`   -> 🔴 Bell Notification error for ${uid}:`, notifErr.message || notifErr);
+      }
 
       const targetEmail = extractEmailSafe(user, targetRole);
       if (targetEmail && targetEmail.includes('@') && emailSubject) {
@@ -311,9 +339,12 @@ eventBus.on('DISCIPLINARY_EVENT', async (data) => {
             calloutHtml,
             ctaPath: normalizedPath
           });
+          console.log(`   -> ✅ SUCCESS: Disciplinary Alert sent to ${targetEmail} (targetRole=${targetRole})`);
         } catch (mailErr) {
-          console.error(`📧 [DISCIPLINARY EMAIL SKIPPED] Failed for ${targetEmail}:`, mailErr.message || mailErr);
+          console.error(`   -> 🔴 FAILED: Disciplinary Alert could not be delivered to ${targetEmail} (targetRole=${targetRole}):`, mailErr.message || mailErr);
         }
+      } else {
+        console.log(`   -> 🟡 SKIPPED EMAIL: No valid email configured for ${user.personalDetails?.firstName || user.employeeId} (extracted="${targetEmail || ''}", targetRole=${targetRole})`);
       }
     }
   } catch (error) {

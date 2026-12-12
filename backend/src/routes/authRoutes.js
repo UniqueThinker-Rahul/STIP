@@ -582,7 +582,7 @@ router.get('/me', authGuard, async (req, res) => {
   try {
     const user = await User.findById(req.user.id).select('-password');
     if (!user) return res.status(404).json({ message: 'User profile not found.' });
-    res.json({ data: user });
+    res.json({ data: user, activeRole: req.user.role || user.security?.role });
   } catch (error) {
     console.error("Error fetching current user:", error);
     res.status(500).json({ message: 'Server error fetching user profile.' });

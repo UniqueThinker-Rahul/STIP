@@ -36,6 +36,8 @@ const backupRoutes = require('./routes/backupRoutes');
 const hrQueueRoutes = require('./routes/hrQueueRoutes');
 const offenceRoutes = require('./routes/offenceRoutes');
 const path = require('path');
+const fs = require('fs');
+const { findEvidenceFileInGridFS, streamEvidenceFromGridFS } = require('./utils/evidenceStorage');
 
 const app = express();
 
@@ -124,7 +126,32 @@ app.use('/api/v1/quarterly-scorecards', require('./routes/quarterlyScorecardRout
 app.use('/api/v1/executive', require('./routes/executiveRoutes'));
 app.use('/api/v1/reports', require('./routes/boardReportRoutes'));
 app.use('/api/v1/disciplinary', require('./routes/disciplinaryRoutes'));
-app.use('/uploads', express.static(path.join(__dirname, 'uploads'), { dotfiles: 'ignore' }));
+app.get('/uploads/:filename', async (req, res) => {
+  try {
+    const safeFilename = path.basename(decodeURIComponent(req.params.filename || ''));
+    if (!safeFilename || safeFilename.startsWith('.')) {
+      return res.status(404).json({ message: 'File not found.' });
+    }
+
+    const fileDoc = await findEvidenceFileInGridFS(safeFilename);
+    if (fileDoc) {
+      return streamEvidenceFromGridFS(req, res, fileDoc);
+    }
+
+    // Read-only fallback for legacy files uploaded before GridFS migration
+    const legacyPath = path.join(__dirname, 'uploads', safeFilename);
+    if (fs.existsSync(legacyPath)) {
+      return res.sendFile(legacyPath);
+    }
+
+    return res.status(404).json({ message: 'Evidence file not found.' });
+  } catch (error) {
+    console.error('Error streaming evidence file:', error);
+    if (!res.headersSent) {
+      res.status(500).json({ message: 'Error retrieving evidence file.' });
+    }
+  }
+});
 app.use('/api/v1/hr-queue', hrQueueRoutes);
 app.use('/api/v1/offences', offenceRoutes);
 app.use('/api/v1/property-items', require('./routes/propertyRoutes'));
