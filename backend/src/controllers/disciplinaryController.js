@@ -1,4 +1,6 @@
 const mongoose = require('mongoose');
+const path = require('path');
+const AdmZip = require('adm-zip');
 const DisciplinaryCase = require('../models/DisciplinaryCase');
 const Notification = require('../models/Notification'); // Optional, keeps your existing setup
 const User = require('../models/User');
@@ -7,7 +9,11 @@ const AuditLog = require('../models/AuditLog');
 const { Offence } = require('../models/Offence');
 const { ensureAndFetchPropertyItems } = require('./propertyController');
 const eventBus = require('../events/eventBus');
-const { saveUploadedEvidenceToDB, deleteEvidenceFromGridFS } = require('../utils/evidenceStorage');
+const {
+  saveUploadedEvidenceToDB,
+  readEvidenceBufferFromStorage,
+  deleteEvidenceFromGridFS
+} = require('../utils/evidenceStorage');
 
 const MAX_CASES_PER_EMPLOYEE = 3;
 const SIX_MONTHS_MS = 180 * 24 * 60 * 60 * 1000;
@@ -2038,5 +2044,224 @@ exports.deleteCaseByIctAdmin = async (req, res) => {
   } catch (error) {
     console.error("Error purging disciplinary case by ICT Admin:", error);
     res.status(500).json({ success: false, message: 'Server error purging disciplinary case.' });
+  }
+};
+
+const hasHrEvidenceManageRole = (req) => {
+  const role = String(req.user?.role || '').toUpperCase();
+  const secondaryRoles = Array.isArray(req.user?.secondaryRoles)
+    ? req.user.secondaryRoles.map(r => String(r).toUpperCase())
+    : [];
+  const allowedRoles = ['HR_ADMIN', 'HR_MANAGER', 'ADMIN'];
+  return allowedRoles.includes(role) || secondaryRoles.some(r => allowedRoles.includes(r));
+};
+
+const sanitizeZipSegment = (val, fallback = '') => {
+  const cleaned = String(val || '')
+    .replace(/[\\/:*?"<>|]/g, '')
+    .replace(/\s+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  return cleaned || fallback;
+};
+
+// Download all evidence files on a closed case as a named .zip archive
+exports.downloadCaseEvidenceZip = async (req, res) => {
+  try {
+    if (!hasHrEvidenceManageRole(req)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden: Only HR Admin can download and manage case evidence archives.'
+      });
+    }
+
+    const { id } = req.params;
+    const targetCase = await DisciplinaryCase.findById(id)
+      .populate('employeeId', 'employeeId personalDetails name');
+
+    if (!targetCase) {
+      return res.status(404).json({ success: false, message: 'Disciplinary case not found.' });
+    }
+
+    const isClosed = targetCase.status === 'CLOSED' || targetCase.hrWorkflowStatus === 'CLOSED';
+    if (!isClosed) {
+      return res.status(400).json({
+        success: false,
+        message: 'Case evidence can only be archived and deleted once the case is Closed.'
+      });
+    }
+
+    const ev = enrichCaseEvidence(targetCase);
+    if (!Array.isArray(ev.attachedFiles) || ev.attachedFiles.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: 'No evidence files are attached to this case.'
+      });
+    }
+
+    const zip = new AdmZip();
+    const usedEntryNames = new Set();
+    let addedFilesCount = 0;
+
+    for (const rawFilename of ev.attachedFiles) {
+      const fileData = await readEvidenceBufferFromStorage(rawFilename);
+      if (!fileData || !fileData.buffer) continue;
+
+      const detail = (ev.evidenceDetails || []).find(d => d?.filename === rawFilename);
+      const rolePrefix = detail?.uploadedByRole === 'HR_ADMIN' ? 'HR_Admin' : 'Line_Manager';
+      const cleanOriginal = String(fileData.originalname || rawFilename)
+        .replace(/^(?:LM-|HR-)?\d{10,}-\d+-/, '')
+        .replace(/[\\/:*?"<>|]/g, '_') || 'evidence_file';
+
+      let entryName = `${rolePrefix}_${cleanOriginal}`;
+      if (usedEntryNames.has(entryName.toLowerCase())) {
+        const ext = path.extname(entryName);
+        const base = ext ? entryName.slice(0, -ext.length) : entryName;
+        let counter = 2;
+        while (usedEntryNames.has(`${base}_(${counter})${ext}`.toLowerCase())) {
+          counter++;
+        }
+        entryName = `${base}_(${counter})${ext}`;
+      }
+      usedEntryNames.add(entryName.toLowerCase());
+      zip.addFile(entryName, fileData.buffer);
+      addedFilesCount++;
+    }
+
+    if (addedFilesCount === 0) {
+      return res.status(404).json({
+        success: false,
+        message: 'Evidence files could not be retrieved from storage.'
+      });
+    }
+
+    const empIdSeg = sanitizeZipSegment(targetCase.employeeId?.employeeId, 'EMP');
+    const empNameRaw = `${targetCase.employeeId?.personalDetails?.firstName || ''} ${targetCase.employeeId?.personalDetails?.lastName || ''}`.trim()
+      || targetCase.employeeId?.name;
+    const empNameSeg = sanitizeZipSegment(empNameRaw, 'Employee');
+    const caseCodeRaw = targetCase.caseId || `DC-${String(targetCase._id).slice(-4).toUpperCase()}`;
+    const caseCodeSeg = sanitizeZipSegment(caseCodeRaw, `DC-${String(targetCase._id).slice(-4).toUpperCase()}`);
+    const zipFilename = `${empIdSeg}_${empNameSeg}_${caseCodeSeg}.zip`;
+
+    const downloadTimestamp = new Date();
+    await DisciplinaryCase.findByIdAndUpdate(id, {
+      evidenceArchiveDownloadedAt: downloadTimestamp,
+      evidenceArchiveDownloadedBy: req.user?.id || req.user?._id || null,
+      $push: {
+        auditTrail: buildAuditEntry(
+          req,
+          'Downloaded all case evidence (.zip)',
+          `${addedFilesCount} file(s) exported as ${zipFilename}`,
+          downloadTimestamp,
+          'HR Manager'
+        )
+      }
+    });
+
+    const zipBuffer = zip.toBuffer();
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename="${zipFilename}"`);
+    res.setHeader('X-Evidence-Zip-Filename', zipFilename);
+    res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition, X-Evidence-Zip-Filename');
+    res.setHeader('Content-Length', zipBuffer.length);
+    return res.status(200).send(zipBuffer);
+  } catch (error) {
+    console.error("Error generating case evidence zip:", error);
+    res.status(500).json({ success: false, message: 'Server error creating case evidence .zip archive.' });
+  }
+};
+
+// Permanently delete all case evidence on a closed case after .zip archive has been downloaded
+exports.deleteCaseEvidence = async (req, res) => {
+  try {
+    if (!hasHrEvidenceManageRole(req)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden: Only HR Admin can delete case evidence.'
+      });
+    }
+
+    const { id } = req.params;
+    const targetCase = await DisciplinaryCase.findById(id)
+      .populate('employeeId', 'employeeId personalDetails name');
+
+    if (!targetCase) {
+      return res.status(404).json({ success: false, message: 'Disciplinary case not found.' });
+    }
+
+    const isClosed = targetCase.status === 'CLOSED' || targetCase.hrWorkflowStatus === 'CLOSED';
+    if (!isClosed) {
+      return res.status(400).json({
+        success: false,
+        message: 'Case evidence can only be deleted once the case is in Closed status.'
+      });
+    }
+
+    const ev = enrichCaseEvidence(targetCase);
+    const allFilenames = ev.attachedFiles || [];
+    if (allFilenames.length === 0) {
+      return res.status(400).json({
+        success: false,
+        message: 'No evidence files remain on this case to delete.'
+      });
+    }
+
+    if (!targetCase.evidenceArchiveDownloadedAt) {
+      return res.status(400).json({
+        success: false,
+        message: 'You must download all case evidence as a .zip archive before deleting evidence.'
+      });
+    }
+
+    await deleteEvidenceFromGridFS(allFilenames);
+
+    const caseCode = targetCase.caseId || `DC-${String(targetCase._id).slice(-4).toUpperCase()}`;
+    const empName = `${targetCase.employeeId?.personalDetails?.firstName || ''} ${targetCase.employeeId?.personalDetails?.lastName || ''}`.trim()
+      || targetCase.employeeId?.name || 'Employee';
+    const deletedCount = allFilenames.length;
+    const deleteAuditEntry = buildAuditEntry(
+      req,
+      'Deleted all case evidence',
+      `${deletedCount} evidence file(s) permanently removed after .zip archive download`,
+      new Date(),
+      'HR Manager'
+    );
+
+    const updatedCase = await DisciplinaryCase.findByIdAndUpdate(
+      id,
+      {
+        attachedFiles: [],
+        lineManagerEvidence: [],
+        hrAdminEvidence: [],
+        evidenceDetails: [],
+        evidenceArchiveDownloadedAt: null,
+        evidenceArchiveDownloadedBy: null,
+        $push: { auditTrail: deleteAuditEntry }
+      },
+      { new: true }
+    );
+
+    try {
+      await AuditLog.create({
+        user: req.user?.id || req.user?._id,
+        role: 'HR_ADMIN',
+        action: `Deleted case evidence for ${caseCode} (${deletedCount} file(s))`,
+        category: 'ADMIN_ACTION',
+        severity: 'MEDIUM',
+        details: `HR Admin permanently deleted ${deletedCount} evidence file(s) from closed case ${caseCode} (${empName}) after downloading the .zip archive.`,
+        ipAddress: req.ip || req.headers['x-forwarded-for'] || ''
+      });
+    } catch (auditErr) {
+      console.warn("Could not write evidence deletion to AuditLog:", auditErr.message);
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: `${deletedCount} evidence file(s) deleted from case ${caseCode}.`,
+      data: updatedCase
+    });
+  } catch (error) {
+    console.error("Error deleting case evidence:", error);
+    res.status(500).json({ success: false, message: 'Server error deleting case evidence.' });
   }
 };

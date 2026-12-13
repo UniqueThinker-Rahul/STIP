@@ -35,7 +35,9 @@ const {
   escalateCounsellingToCase,
   getAllCounsellings,
   getAllCasesForIctAdmin,
-  deleteCaseByIctAdmin
+  deleteCaseByIctAdmin,
+  downloadCaseEvidenceZip,
+  deleteCaseEvidence
 } = require('../controllers/disciplinaryController');
 
 const { authGuard } = require('../middleware/auth');
@@ -95,6 +97,8 @@ router.post('/hr-queue/:id/proceed-no-response', authGuard, proceedWithoutRespon
 router.post('/hr-queue/:id/jury', authGuard, saveJuryDetails);
 router.post('/hr-queue/:id/forward-smt', authGuard, forwardCaseToSmt);
 router.post('/hr-queue/:id/forward-ceo', authGuard, forwardCaseToCeo);
+router.get('/hr-queue/:id/evidence-zip', authGuard, downloadCaseEvidenceZip);
+router.delete('/hr-queue/:id/evidence', authGuard, deleteCaseEvidence);
 
 // ================= ICT ADMIN RETENTION / PURGE ROUTES ================= //
 router.delete('/purge/:id', authGuard, deleteCaseByIctAdmin);

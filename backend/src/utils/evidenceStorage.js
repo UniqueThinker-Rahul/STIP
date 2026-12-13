@@ -1,5 +1,6 @@
 const mongoose = require('mongoose');
 const path = require('path');
+const fs = require('fs');
 
 const BUCKET_NAME = 'disciplinary_evidence';
 
@@ -151,6 +152,41 @@ const streamEvidenceFromGridFS = (req, res, fileDoc) => {
   return downloadStream.pipe(res);
 };
 
+const readEvidenceBufferFromStorage = async (filename) => {
+  const safeName = path.basename(String(filename || ''));
+  if (!safeName || safeName.startsWith('.')) return null;
+
+  const fileDoc = await findEvidenceFileInGridFS(safeName);
+  if (fileDoc) {
+    const bucket = getBucket();
+    const buffer = await new Promise((resolve, reject) => {
+      const chunks = [];
+      const downloadStream = bucket.openDownloadStream(fileDoc._id);
+      downloadStream.on('data', (chunk) => chunks.push(chunk));
+      downloadStream.on('error', reject);
+      downloadStream.on('end', () => resolve(Buffer.concat(chunks)));
+    });
+    return {
+      filename: safeName,
+      originalname: fileDoc.metadata?.originalname || safeName,
+      buffer
+    };
+  }
+
+  // Read-only fallback for legacy files uploaded before GridFS migration
+  const legacyPath = path.join(__dirname, '..', 'uploads', safeName);
+  if (fs.existsSync(legacyPath)) {
+    const buffer = await fs.promises.readFile(legacyPath);
+    return {
+      filename: safeName,
+      originalname: safeName,
+      buffer
+    };
+  }
+
+  return null;
+};
+
 const deleteEvidenceFromGridFS = async (filenames = []) => {
   const list = (Array.isArray(filenames) ? filenames : [filenames]).filter(Boolean);
   if (list.length === 0) return;
@@ -163,11 +199,25 @@ const deleteEvidenceFromGridFS = async (filenames = []) => {
   } catch (err) {
     console.warn('GridFS evidence cleanup warning:', err.message);
   }
+
+  for (const name of list) {
+    const safeName = path.basename(String(name || ''));
+    if (!safeName || safeName.startsWith('.')) continue;
+    const legacyPath = path.join(__dirname, '..', 'uploads', safeName);
+    if (fs.existsSync(legacyPath)) {
+      try {
+        await fs.promises.unlink(legacyPath);
+      } catch (err) {
+        console.warn('Legacy evidence cleanup warning:', err.message);
+      }
+    }
+  }
 };
 
 module.exports = {
   saveUploadedEvidenceToDB,
   findEvidenceFileInGridFS,
   streamEvidenceFromGridFS,
+  readEvidenceBufferFromStorage,
   deleteEvidenceFromGridFS
 };

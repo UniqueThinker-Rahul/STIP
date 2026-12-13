@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import {
-  X, Printer
+  X, Printer, Download, Trash2, Loader2, CheckCircle2, AlertCircle
 } from 'lucide-react';
 import api from '../../../../../lib/api';
 import EvidenceGallery, { EvidenceSourceFilter } from '../../../../../components/EvidenceGallery';
@@ -238,6 +238,7 @@ const normalizeCaseRecord = (c, staffList = []) => {
     witnesses: Array.isArray(c.investigationDetails?.witnesses) ? c.investigationDetails.witnesses : [],
     evidence: Array.isArray(c.attachedFiles) ? c.attachedFiles : [],
     evidenceDetails: Array.isArray(c.evidenceDetails) ? c.evidenceDetails : [],
+    evidenceArchiveDownloadedAt: c.evidenceArchiveDownloadedAt || null,
     route: routeLabel,
     hrNote: c.hrRationale || '',
     hrRecommendsCode,
@@ -260,35 +261,169 @@ export default function HrAllCasesPage() {
   // Modals state
   const [viewHistoryModal, setViewHistoryModal] = useState(null);
   const [evidenceSourceFilter, setEvidenceSourceFilter] = useState('ALL');
+  const [downloadingZipCaseId, setDownloadingZipCaseId] = useState(null);
+  const [deletingEvidenceCaseId, setDeletingEvidenceCaseId] = useState(null);
+  const [confirmDeleteEvidence, setConfirmDeleteEvidence] = useState(false);
+  const [evidenceActionFeedback, setEvidenceActionFeedback] = useState(null);
 
   useEffect(() => {
     setEvidenceSourceFilter('ALL');
+    setConfirmDeleteEvidence(false);
+    setEvidenceActionFeedback(null);
   }, [viewHistoryModal?._id]);
   const [viewLetterModal, setViewLetterModal] = useState(null);
   const [viewPafModal, setViewPafModal] = useState(null);
 
   const printRef = useRef(null);
 
+  const fetchCases = async (showLoader = true) => {
+    try {
+      if (showLoader) setLoading(true);
+      const [casesRes, usersRes] = await Promise.all([
+        api.get('/disciplinary/hr-queue'),
+        api.get('/users').catch(() => ({ data: { data: [] } }))
+      ]);
+      const rawCases = Array.isArray(casesRes?.data?.data) ? casesRes.data.data : [];
+      const allUsers = Array.isArray(usersRes?.data?.data) ? usersRes.data.data : [];
+      const normalized = rawCases.map((c) => normalizeCaseRecord(c, allUsers));
+      setCases(normalized);
+      setViewHistoryModal((prev) => {
+        if (!prev?._id) return prev;
+        return normalized.find((item) => item._id === prev._id) || prev;
+      });
+    } catch (err) {
+      console.error('Failed to load cases from backend', err);
+      if (showLoader) setCases([]);
+    } finally {
+      if (showLoader) setLoading(false);
+    }
+  };
+
   useEffect(() => {
-    const fetchCases = async () => {
-      try {
-        setLoading(true);
-        const [casesRes, usersRes] = await Promise.all([
-          api.get('/disciplinary/hr-queue'),
-          api.get('/users').catch(() => ({ data: { data: [] } }))
-        ]);
-        const rawCases = Array.isArray(casesRes?.data?.data) ? casesRes.data.data : [];
-        const allUsers = Array.isArray(usersRes?.data?.data) ? usersRes.data.data : [];
-        setCases(rawCases.map((c) => normalizeCaseRecord(c, allUsers)));
-      } catch (err) {
-        console.error('Failed to load cases from backend', err);
-        setCases([]);
-      } finally {
-        setLoading(false);
-      }
-    };
-    fetchCases();
+    fetchCases(true);
   }, []);
+
+  const sanitizeZipPart = (val, fallback = '') => {
+    const cleaned = String(val || '')
+      .replace(/[\\/:*?"<>|]/g, '')
+      .replace(/\s+/g, '_')
+      .replace(/_+/g, '_')
+      .replace(/^_+|_+$/g, '');
+    return cleaned || fallback;
+  };
+
+  const handleDownloadEvidenceZip = async (caseItem) => {
+    if (!caseItem?._id) return;
+    if (caseItem.status !== 'CLOSED') {
+      setEvidenceActionFeedback({
+        type: 'error',
+        text: 'Evidence .zip download for deletion is only available once the case is Closed.'
+      });
+      return;
+    }
+
+    try {
+      setDownloadingZipCaseId(caseItem._id);
+      setEvidenceActionFeedback(null);
+      setConfirmDeleteEvidence(false);
+
+      const res = await api.get(`/disciplinary/hr-queue/${caseItem._id}/evidence-zip`, {
+        responseType: 'blob'
+      });
+
+      const headerName = res.headers?.['x-evidence-zip-filename'];
+      const fallbackName = `${sanitizeZipPart(caseItem.employee?.id, 'EMP')}_${sanitizeZipPart(caseItem.employee?.name, 'Employee')}_${sanitizeZipPart(caseItem.caseCode, 'CASE')}.zip`;
+      const zipFilename = headerName || fallbackName;
+
+      const blob = new Blob([res.data], { type: 'application/zip' });
+      const blobUrl = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.download = zipFilename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(blobUrl);
+
+      const downloadedAt = new Date().toISOString();
+      setCases((prev) =>
+        prev.map((c) => (c._id === caseItem._id ? { ...c, evidenceArchiveDownloadedAt: downloadedAt } : c))
+      );
+      setViewHistoryModal((prev) =>
+        prev && prev._id === caseItem._id ? { ...prev, evidenceArchiveDownloadedAt: downloadedAt } : prev
+      );
+      setEvidenceActionFeedback({
+        type: 'success',
+        text: `Downloaded ${zipFilename}. You can now delete the case evidence.`
+      });
+      fetchCases(false);
+    } catch (err) {
+      let msg = 'Failed to download case evidence archive.';
+      if (err?.response?.data instanceof Blob) {
+        try {
+          const text = await err.response.data.text();
+          const parsed = JSON.parse(text);
+          if (parsed?.message) msg = parsed.message;
+        } catch (_) {}
+      } else if (err?.response?.data?.message) {
+        msg = err.response.data.message;
+      }
+      setEvidenceActionFeedback({ type: 'error', text: msg });
+    } finally {
+      setDownloadingZipCaseId(null);
+    }
+  };
+
+  const handleDeleteCaseEvidence = async (caseItem) => {
+    if (!caseItem?._id) return;
+    if (caseItem.status !== 'CLOSED') {
+      setEvidenceActionFeedback({
+        type: 'error',
+        text: 'Evidence can only be deleted when the case status is Closed.'
+      });
+      return;
+    }
+    if (!caseItem.evidenceArchiveDownloadedAt) {
+      setEvidenceActionFeedback({
+        type: 'error',
+        text: 'Please download all case evidence as a .zip archive before deleting.'
+      });
+      return;
+    }
+
+    try {
+      setDeletingEvidenceCaseId(caseItem._id);
+      setEvidenceActionFeedback(null);
+
+      const res = await api.delete(`/disciplinary/hr-queue/${caseItem._id}/evidence`);
+
+      setConfirmDeleteEvidence(false);
+      setCases((prev) =>
+        prev.map((c) =>
+          c._id === caseItem._id
+            ? { ...c, evidence: [], evidenceDetails: [], evidenceArchiveDownloadedAt: null }
+            : c
+        )
+      );
+      setViewHistoryModal((prev) =>
+        prev && prev._id === caseItem._id
+          ? { ...prev, evidence: [], evidenceDetails: [], evidenceArchiveDownloadedAt: null }
+          : prev
+      );
+      setEvidenceActionFeedback({
+        type: 'success',
+        text: res.data?.message || 'All case evidence deleted successfully.'
+      });
+      fetchCases(false);
+    } catch (err) {
+      setEvidenceActionFeedback({
+        type: 'error',
+        text: err?.response?.data?.message || 'Failed to delete case evidence.'
+      });
+    } finally {
+      setDeletingEvidenceCaseId(null);
+    }
+  };
 
   // Filtered cases
   const filteredCases = cases.filter((c) => {
@@ -789,6 +924,112 @@ export default function HrAllCasesPage() {
                     emptyText="No documents or images uploaded."
                   />
                 </div>
+
+                {evidenceActionFeedback?.text && (
+                  <div
+                    className={`mt-3 px-3 py-2 rounded-lg text-[11px] font-medium flex items-center gap-2 border ${
+                      evidenceActionFeedback.type === 'success'
+                        ? 'bg-[#ECFDF5] border-[#A7F3D0] text-[#065F46]'
+                        : 'bg-[#FEF2F2] border-[#FECACA] text-[#991B1B]'
+                    }`}
+                  >
+                    {evidenceActionFeedback.type === 'success' ? (
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                    ) : (
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    <span>{evidenceActionFeedback.text}</span>
+                  </div>
+                )}
+
+                {viewHistoryModal.evidence?.length > 0 && (() => {
+                  const isClosedCase = viewHistoryModal.status === 'CLOSED';
+                  const hasDownloadedZip = Boolean(viewHistoryModal.evidenceArchiveDownloadedAt);
+                  const isDownloading = downloadingZipCaseId === viewHistoryModal._id;
+                  const isDeleting = deletingEvidenceCaseId === viewHistoryModal._id;
+
+                  return (
+                    <div className="mt-4 pt-3 border-t border-[#E2DDD4] space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2.5">
+                        <span className="text-[11px] text-[#6b7280]">
+                          {!isClosedCase
+                            ? 'Download (.zip) and delete evidence are only available once the case is Closed.'
+                            : !hasDownloadedZip
+                              ? 'Download all case evidence as .zip before deleting.'
+                              : '✓ .zip archive downloaded — ready to delete case evidence.'}
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={!isClosedCase || isDownloading || isDeleting}
+                            onClick={() => handleDownloadEvidenceZip(viewHistoryModal)}
+                            title={
+                              isClosedCase
+                                ? 'Download all evidence files in a .zip archive'
+                                : 'Available only when case status is Closed'
+                            }
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-[#0D2B55] hover:bg-[#153B70] text-white transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
+                          >
+                            {isDownloading ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Download className="w-3.5 h-3.5" />
+                            )}
+                            {isDownloading ? 'Creating .zip...' : 'Download All (.zip)'}
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={!isClosedCase || !hasDownloadedZip || isDownloading || isDeleting}
+                            onClick={() => setConfirmDeleteEvidence(true)}
+                            title={
+                              !isClosedCase
+                                ? 'Available only when case status is Closed'
+                                : !hasDownloadedZip
+                                  ? 'Download all case evidence (.zip) first to unlock delete'
+                                  : 'Permanently delete all evidence from this closed case'
+                            }
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-[#DC2626] hover:bg-[#B91C1C] text-white transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
+                          >
+                            {isDeleting ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Trash2 className="w-3.5 h-3.5" />
+                            )}
+                            Delete Evidence
+                          </button>
+                        </div>
+                      </div>
+
+                      {confirmDeleteEvidence && (
+                        <div className="bg-[#FEF2F2] border border-[#FECACA] rounded-lg px-3 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                          <span className="text-[11px] font-medium text-[#991B1B]">
+                            Permanently delete all {viewHistoryModal.evidence.length} evidence file(s) from {viewHistoryModal.caseCode}? This cannot be undone.
+                          </span>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              disabled={isDeleting}
+                              onClick={() => setConfirmDeleteEvidence(false)}
+                              className="px-2.5 py-1 rounded text-[11px] font-semibold bg-white border border-[#D5CEBF] text-[#2D2A26] hover:bg-[#FAF8F4]"
+                            >
+                              Cancel
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isDeleting}
+                              onClick={() => handleDeleteCaseEvidence(viewHistoryModal)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded text-[11px] font-semibold bg-[#DC2626] hover:bg-[#B91C1C] text-white disabled:opacity-60"
+                            >
+                              {isDeleting && <Loader2 className="w-3 h-3 animate-spin" />}
+                              {isDeleting ? 'Deleting...' : 'Confirm Delete'}
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* Point 7: Escalation & recommendations */}

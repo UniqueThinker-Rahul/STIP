@@ -169,6 +169,8 @@ const disciplinaryCaseSchema = new mongoose.Schema({
     },
     uploadedAt: { type: Date, default: Date.now }
   }],
+  evidenceArchiveDownloadedAt: { type: Date, default: null },
+  evidenceArchiveDownloadedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
 }, { timestamps: true });
 
 module.exports = mongoose.model('DisciplinaryCase', disciplinaryCaseSchema);
