@@ -11,4 +11,7 @@ router.post('/create', roleGuard('HR_ADMIN', 'ADMIN'), executiveController.creat
 // Route for the Executive to fetch their specific dashboard metrics
 router.get('/dashboard', roleGuard('EXECUTIVE'), executiveController.getExecutiveDashboardData);
 
+// Route for Executive read-only oversight across Portfolio, Counselling, and Discipline
+router.get('/portfolio-oversight', roleGuard('EXECUTIVE'), executiveController.getExecutivePortfolioOversight);
+
 module.exports = router;

@@ -341,6 +341,40 @@ const emitDisciplinaryNotification = ({
   });
 };
 
+// Notify ONLY the assigned Executive Member (employmentDetails.executiveTo) for an employee's disciplinary case
+const notifyPortfolioExecutiveForCase = async ({
+  caseDoc,
+  senderId,
+  title,
+  message,
+  type = 'DISCIPLINARY_ALERT',
+  extraRows = [],
+  calloutHtml = ''
+}) => {
+  try {
+    const empObjId = caseDoc?.employeeId?._id || caseDoc?.employeeId;
+    if (!empObjId) return;
+    const emp = await User.findById(empObjId).select('employmentDetails.executiveTo').lean();
+    const executiveId = emp?.employmentDetails?.executiveTo;
+    if (!executiveId) return;
+
+    emitDisciplinaryNotification({
+      caseDoc,
+      senderId,
+      recipientIds: [executiveId],
+      targetRole: 'EXECUTIVE',
+      title,
+      message,
+      type,
+      actionPath: '/dashboard/executive/disciplinary/discipline',
+      extraRows,
+      calloutHtml
+    });
+  } catch (err) {
+    console.error('Executive portfolio case notification error:', err);
+  }
+};
+
 // Preview 6-month qualifying cases, occurrence counts, and recommended actions for an employee
 exports.getCaseEligibilityPreview = async (req, res) => {
   try {
@@ -492,6 +526,19 @@ exports.createCase = async (req, res) => {
           { label: 'Severity', value: isSerious ? '<strong style="color:#DC2626;">SERIOUS OFFENCE</strong>' : 'Standard Case' }
         ]
       });
+
+      notifyPortfolioExecutiveForCase({
+        caseDoc: newCase,
+        senderId: req.user.id || req.user._id,
+        title: isSerious ? 'Portfolio Serious Disciplinary Case ({CASE})' : 'New Portfolio Disciplinary Case ({CASE})',
+        message: isSerious
+          ? `A serious disciplinary case ({CASE}) was raised for {EMP} (under your portfolio) and submitted to HR.`
+          : `Line Manager submitted disciplinary case {CASE} for {EMP} (under your portfolio) to HR.`,
+        type: isSerious ? 'DISCIPLINARY_SERIOUS_ALERT' : 'DISCIPLINARY_RAISED',
+        extraRows: [
+          { label: 'Severity', value: isSerious ? '<strong style="color:#DC2626;">SERIOUS OFFENCE</strong>' : 'Standard Case' }
+        ]
+      });
     }
 
     res.status(201).json({ success: true, data: newCase });
@@ -611,6 +658,14 @@ exports.submitToHR = async (req, res) => {
         type: updatedCase.isSerious ? 'DISCIPLINARY_SERIOUS_ALERT' : 'DISCIPLINARY_RAISED',
         actionPath: '/dashboard/hr/disciplinary/queue'
       });
+
+      notifyPortfolioExecutiveForCase({
+        caseDoc: updatedCase,
+        senderId: req.user.id || req.user._id,
+        title: updatedCase.isSerious ? 'Portfolio Serious Disciplinary Case ({CASE})' : 'Portfolio Disciplinary Case Submitted ({CASE})',
+        message: `Line Manager submitted disciplinary case {CASE} for {EMP} (under your portfolio) to HR.`,
+        type: updatedCase.isSerious ? 'DISCIPLINARY_SERIOUS_ALERT' : 'DISCIPLINARY_RAISED'
+      });
     }
 
     res.status(200).json({ success: true, data: updatedCase });
@@ -653,6 +708,14 @@ exports.toggleSeriousFlag = async (req, res) => {
         message: `Case {CASE} for {EMP} has been flagged as a serious offence requiring immediate HR review.`,
         type: 'DISCIPLINARY_SERIOUS_ALERT',
         actionPath: '/dashboard/hr/disciplinary/queue'
+      });
+
+      notifyPortfolioExecutiveForCase({
+        caseDoc: updatedCase,
+        senderId: req.user.id || req.user._id,
+        title: 'Portfolio Case Flagged Serious ({CASE})',
+        message: `Case {CASE} for {EMP} (under your portfolio) was flagged as a serious offence.`,
+        type: 'DISCIPLINARY_SERIOUS_ALERT'
       });
     }
 
@@ -988,6 +1051,14 @@ exports.updateCase = async (req, res) => {
         type: updatedCase.isSerious ? 'DISCIPLINARY_SERIOUS_ALERT' : 'DISCIPLINARY_RAISED',
         actionPath: '/dashboard/hr/disciplinary/queue'
       });
+
+      notifyPortfolioExecutiveForCase({
+        caseDoc: updatedCase,
+        senderId: req.user.id || req.user._id,
+        title: updatedCase.isSerious ? 'Portfolio Serious Disciplinary Case ({CASE})' : 'Portfolio Disciplinary Case Submitted ({CASE})',
+        message: `Line Manager submitted updated disciplinary case {CASE} for {EMP} (under your portfolio) to HR.`,
+        type: updatedCase.isSerious ? 'DISCIPLINARY_SERIOUS_ALERT' : 'DISCIPLINARY_RAISED'
+      });
     }
 
     res.status(200).json({ success: true, data: updatedCase });
@@ -1227,6 +1298,17 @@ exports.issueOfficialNotice = async (req, res) => {
       });
     }
 
+    notifyPortfolioExecutiveForCase({
+      caseDoc: updatedCase,
+      senderId: req.user?.id || req.user?._id,
+      title: 'Portfolio Case Notice Issued ({CASE})',
+      message: 'HR issued an official disciplinary notice to {EMP} (under your portfolio) for case {CASE}.',
+      type: 'DISCIPLINARY_NOTICE_ISSUED',
+      extraRows: [
+        { label: 'Notice Date', value: new Date(noticeDate).toISOString().slice(0, 10) }
+      ]
+    });
+
     res.status(200).json({ success: true, data: updatedCase });
   } catch (error) {
     console.error("Error issuing notice:", error);
@@ -1423,6 +1505,18 @@ exports.forwardCaseToSmt = async (req, res) => {
       ]
     });
 
+    notifyPortfolioExecutiveForCase({
+      caseDoc: updatedCase,
+      senderId: req.user?.id || req.user?._id,
+      title: 'Portfolio Case Referred to SMT ({CASE})',
+      message: 'HR referred disciplinary case {CASE} for {EMP} (under your portfolio) to the SMT.',
+      type: 'DISCIPLINARY_FORWARDED_SMT',
+      extraRows: [
+        { label: 'HR Recommends', value: String(hrRecommendedAction) },
+        { label: 'HR Rationale', value: String(hrRationale).trim() }
+      ]
+    });
+
     res.status(200).json({ success: true, data: updatedCase });
   } catch (error) {
     console.error("Error forwarding to SMT:", error);
@@ -1478,6 +1572,18 @@ exports.forwardCaseToCeo = async (req, res) => {
       message: 'HR forwarded disciplinary case {CASE} for {EMP} directly to the CEO for final decision.',
       type: 'DISCIPLINARY_FORWARDED_CEO',
       actionPath: '/dashboard/ceo/disciplinary/referrals',
+      extraRows: [
+        { label: 'HR Recommends', value: String(hrRecommendedAction) },
+        { label: 'HR Rationale', value: String(hrRationale).trim() }
+      ]
+    });
+
+    notifyPortfolioExecutiveForCase({
+      caseDoc: updatedCase,
+      senderId: req.user?.id || req.user?._id,
+      title: 'Portfolio Case Forwarded to CEO ({CASE})',
+      message: 'HR forwarded disciplinary case {CASE} for {EMP} (under your portfolio) directly to the CEO.',
+      type: 'DISCIPLINARY_FORWARDED_CEO',
       extraRows: [
         { label: 'HR Recommends', value: String(hrRecommendedAction) },
         { label: 'HR Rationale', value: String(hrRationale).trim() }
@@ -1557,6 +1663,18 @@ exports.submitSmtRecommendation = async (req, res) => {
       actionPath: '/dashboard/hr/disciplinary/cases'
     });
 
+    notifyPortfolioExecutiveForCase({
+      caseDoc: updatedCase,
+      senderId: req.user?.id || req.user?._id,
+      title: 'Portfolio Case SMT Recommendation ({CASE})',
+      message: 'SMT submitted recommendation (' + (actionCode || action) + ') for {EMP} ({CASE}, under your portfolio) and forwarded it to the CEO.',
+      type: 'DISCIPLINARY_SMT_RECOMMENDED',
+      extraRows: [
+        { label: 'SMT Recommends', value: String(action) },
+        { label: 'SMT Rationale', value: String(rationale).trim() }
+      ]
+    });
+
     res.status(200).json({ success: true, data: updatedCase });
   } catch (error) {
     console.error("Error submitting SMT recommendation:", error);
@@ -1606,17 +1724,25 @@ exports.recordCeoDecision = async (req, res) => {
     );
 
     if (updatedCase) {
+      const isDismissalDecision = actionCode === 'D' || /dismissal/i.test(resolvedAction);
       emitDisciplinaryNotification({
         caseDoc: updatedCase,
         senderId: req.user?.id || req.user?._id,
         recipientRole: 'HR_ADMIN',
         targetRole: 'HR_ADMIN',
-        title: 'CEO Final Decision Recorded ({CASE})',
-        message: 'CEO recorded final decision (' + (actionCode || resolvedAction) + ') for {EMP} ({CASE}). Case closed.',
+        title: isDismissalDecision
+          ? 'Employee Dismissed by CEO ({CASE})'
+          : 'CEO Final Decision Recorded ({CASE})',
+        message: isDismissalDecision
+          ? 'CEO announced Dismissal for {EMP} ({CASE}). Case closed — please review in Staff Management to manually move this employee to the Recycle Bin.'
+          : 'CEO recorded final decision (' + (actionCode || resolvedAction) + ') for {EMP} ({CASE}). Case closed.',
         type: 'DISCIPLINARY_DECISION_RECORDED',
-        actionPath: '/dashboard/hr/disciplinary/cases',
+        actionPath: isDismissalDecision ? '/dashboard/hr/staff' : '/dashboard/hr/disciplinary/cases',
         extraRows: [
           { label: 'Final Decision', value: resolvedAction },
+          ...(isDismissalDecision
+            ? [{ label: 'Action Required', value: 'Review in Staff Management and manually move employee to Recycle Bin if required' }]
+            : []),
           ...(resolvedNote ? [{ label: 'CEO Note', value: resolvedNote }] : [])
         ]
       });
@@ -1653,6 +1779,20 @@ exports.recordCeoDecision = async (req, res) => {
           ]
         });
       }
+
+      notifyPortfolioExecutiveForCase({
+        caseDoc: updatedCase,
+        senderId: req.user?.id || req.user?._id,
+        title: isDismissalDecision
+          ? 'Portfolio Employee Dismissed by CEO ({CASE})'
+          : 'Portfolio Case CEO Decision Recorded ({CASE})',
+        message: 'CEO recorded final decision (' + (actionCode || resolvedAction) + ') for {EMP} ({CASE}, under your portfolio). Case closed.',
+        type: 'DISCIPLINARY_DECISION_RECORDED',
+        extraRows: [
+          { label: 'Final Decision', value: resolvedAction },
+          ...(resolvedNote ? [{ label: 'CEO Note', value: resolvedNote }] : [])
+        ]
+      });
     }
 
     res.status(200).json({ success: true, data: updatedCase });
@@ -1868,6 +2008,14 @@ exports.escalateCounsellingToCase = async (req, res) => {
       message: 'Line Manager escalated counselling record ' + cnRef + ' for {EMP} into formal disciplinary case {CASE}.',
       type: 'DISCIPLINARY_RAISED',
       actionPath: '/dashboard/hr/disciplinary/queue'
+    });
+
+    notifyPortfolioExecutiveForCase({
+      caseDoc: newCase,
+      senderId: req.user?.id || userId,
+      title: 'Portfolio Counselling Escalated ({CASE})',
+      message: 'Line Manager escalated counselling record ' + cnRef + ' for {EMP} (under your portfolio) into disciplinary case {CASE}.',
+      type: 'DISCIPLINARY_RAISED'
     });
 
     res.status(201).json({
@@ -2263,5 +2411,254 @@ exports.deleteCaseEvidence = async (req, res) => {
   } catch (error) {
     console.error("Error deleting case evidence:", error);
     res.status(500).json({ success: false, message: 'Server error deleting case evidence.' });
+  }
+};
+
+// ================= CEO RE-INSTATEMENT CONTROLLERS ================= //
+
+const hasCeoReinstatementRole = (req) => {
+  const role = String(req.user?.role || '').toUpperCase();
+  const secondaryRoles = Array.isArray(req.user?.secondaryRoles)
+    ? req.user.secondaryRoles.map(r => String(r).toUpperCase())
+    : [];
+  return role === 'CEO' || secondaryRoles.includes('CEO');
+};
+
+// Fetch all dismissed disciplinary cases (and previously reinstated cases) for CEO Re-instatement panel
+exports.getDismissedCasesForReinstatement = async (req, res) => {
+  try {
+    if (!hasCeoReinstatementRole(req)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden: Only the CEO can access Re-instatement.'
+      });
+    }
+
+    const cases = await DisciplinaryCase.find({
+      $and: [
+        { $or: [{ status: 'CLOSED' }, { hrWorkflowStatus: 'CLOSED' }] },
+        {
+          $or: [
+            { finalAction: { $regex: /(^D\b|dismissal)/i } },
+            { 'reinstatement.isReinstated': true }
+          ]
+        }
+      ]
+    })
+      .populate('employeeId', 'employeeId companyCode personalDetails employmentDetails')
+      .populate('raisedBy', 'employeeId personalDetails')
+      .populate('reinstatement.reinstatedBy', 'personalDetails')
+      .sort({ ceoDecisionAt: -1, updatedAt: -1 })
+      .lean();
+
+    const formatted = cases.map((c) => {
+      const emp = c.employeeId || {};
+      const empPersonal = emp.personalDetails || {};
+      const empEmployment = emp.employmentDetails || {};
+      const empName = `${empPersonal.firstName || ''} ${empPersonal.lastName || ''}`.trim() || emp.name || 'Unknown Employee';
+      const primaryOffence = c.offences?.[0] || {};
+      const reinstatedByObj = c.reinstatement?.reinstatedBy;
+      const reinstatedByName = reinstatedByObj && typeof reinstatedByObj === 'object'
+        ? `${reinstatedByObj.personalDetails?.firstName || ''} ${reinstatedByObj.personalDetails?.lastName || ''}`.trim()
+        : '';
+
+      return {
+        _id: c._id,
+        caseCode: c.caseId || `DC-${String(c._id || '').slice(-4).toUpperCase()}`,
+        employeeObjectId: emp._id || null,
+        employeeId: emp.employeeId || '—',
+        employeeName: empName,
+        designation: empEmployment.jobTitle || '—',
+        department: empEmployment.officeLocation || emp.companyCode || '—',
+        isInRecycleBin: Boolean(empEmployment.isDeleted),
+        offenceTitle: primaryOffence.offence || primaryOffence.title || 'Disciplinary Offence',
+        occurrence: primaryOffence.occurrence || '1st occurrence',
+        finalAction: c.finalAction || '',
+        ceoNote: c.ceoNote || '',
+        ceoDecisionAt: c.ceoDecisionAt || c.updatedAt || c.createdAt,
+        reinstatement: {
+          isReinstated: Boolean(c.reinstatement?.isReinstated),
+          reason: c.reinstatement?.reason || '',
+          effectiveDate: c.reinstatement?.effectiveDate || null,
+          reinstatedAt: c.reinstatement?.reinstatedAt || null,
+          reinstatedByName,
+          previousFinalAction: c.reinstatement?.previousFinalAction || ''
+        }
+      };
+    });
+
+    res.status(200).json({ success: true, data: formatted });
+  } catch (error) {
+    console.error("Error fetching dismissed cases for re-instatement:", error);
+    res.status(500).json({ success: false, message: 'Server error fetching dismissed cases.' });
+  }
+};
+
+// CEO re-instates a dismissed employee back to payroll and notifies HR Admin with full details
+exports.reinstateDismissedEmployee = async (req, res) => {
+  try {
+    if (!hasCeoReinstatementRole(req)) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden: Only the CEO can re-instate a dismissed employee.'
+      });
+    }
+
+    const { id } = req.params;
+    const { reason = '', effectiveDate } = req.body;
+    const trimmedReason = String(reason || '').trim();
+
+    if (!trimmedReason) {
+      return res.status(400).json({ success: false, message: 'Reason for re-instatement is required.' });
+    }
+    if (!effectiveDate) {
+      return res.status(400).json({ success: false, message: 'Effective date is required.' });
+    }
+
+    const parsedEffectiveDate = new Date(effectiveDate);
+    if (Number.isNaN(parsedEffectiveDate.getTime())) {
+      return res.status(400).json({ success: false, message: 'Invalid effective date provided.' });
+    }
+
+    const existingCase = await DisciplinaryCase.findById(id)
+      .populate('employeeId', 'employeeId companyCode personalDetails employmentDetails');
+
+    if (!existingCase) {
+      return res.status(404).json({ success: false, message: 'Disciplinary case not found.' });
+    }
+
+    const isClosed = existingCase.status === 'CLOSED' || existingCase.hrWorkflowStatus === 'CLOSED';
+    const isDismissal = /(^D\b|dismissal)/i.test(existingCase.finalAction || '');
+    if (!isClosed || !isDismissal) {
+      return res.status(400).json({
+        success: false,
+        message: 'Only closed cases with a Dismissal decision can be re-instated.'
+      });
+    }
+    if (existingCase.reinstatement?.isReinstated) {
+      return res.status(400).json({
+        success: false,
+        message: 'This case has already been re-instated.'
+      });
+    }
+
+    const now = new Date();
+    const effectiveDateFormatted = parsedEffectiveDate.toLocaleDateString('en-GB', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric'
+    });
+    const effectiveDateIso = parsedEffectiveDate.toISOString().slice(0, 10);
+    const previousAction = existingCase.finalAction || 'Dismissal';
+    const caseCode = existingCase.caseId || `DC-${existingCase._id.toString().slice(-4).toUpperCase()}`;
+
+    let ceoName = 'CEO';
+    const actorUser = await User.findById(req.user?.id || req.user?._id)
+      .select('personalDetails username')
+      .lean();
+    if (actorUser) {
+      ceoName = `${actorUser.personalDetails?.firstName || ''} ${actorUser.personalDetails?.lastName || ''}`.trim()
+        || actorUser.username
+        || 'CEO';
+    }
+
+    const auditEntry = buildAuditEntry(
+      req,
+      `Re-instated employee to payroll (effective ${effectiveDateIso})`,
+      `Reversed ${previousAction} — Reason: ${trimmedReason}`,
+      now,
+      'CEO'
+    );
+
+    const updatedCase = await DisciplinaryCase.findByIdAndUpdate(
+      id,
+      {
+        reinstatement: {
+          isReinstated: true,
+          reason: trimmedReason,
+          effectiveDate: parsedEffectiveDate,
+          reinstatedBy: req.user?.id || req.user?._id || null,
+          reinstatedAt: now,
+          previousFinalAction: previousAction
+        },
+        finalAction: 'Re-instated (Dismissal Reversed)',
+        $push: { auditTrail: auditEntry }
+      },
+      { new: true }
+    );
+
+    const emp = existingCase.employeeId || {};
+    const empName = `${emp.personalDetails?.firstName || ''} ${emp.personalDetails?.lastName || ''}`.trim() || 'Employee';
+    const empCode = emp.employeeId || 'N/A';
+    const empDesignation = emp.employmentDetails?.jobTitle || '—';
+    const submittedOnFormatted = now.toLocaleString('en-GB', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit'
+    });
+
+    try {
+      await AuditLog.create({
+        user: req.user?.id || req.user?._id,
+        role: 'CEO',
+        action: `Re-instated dismissed employee ${empName} (${caseCode})`,
+        category: 'ADMIN_ACTION',
+        severity: 'HIGH',
+        details: `CEO reversed dismissal for ${empName} (ID: ${empCode}, ${caseCode}) effective ${effectiveDateFormatted}. Reason: ${trimmedReason}`,
+        ipAddress: req.ip || req.headers['x-forwarded-for'] || ''
+      });
+    } catch (auditErr) {
+      console.warn('Could not write Re-instatement to AuditLog:', auditErr.message);
+    }
+
+    emitDisciplinaryNotification({
+      caseDoc: updatedCase,
+      senderId: req.user?.id || req.user?._id,
+      recipientRole: 'HR_ADMIN',
+      targetRole: 'HR_ADMIN',
+      title: 'CEO Re-instatement Issued ({CASE})',
+      message: `CEO re-instated dismissed employee {EMP} ({CASE}) to payroll effective ${effectiveDateFormatted}. Reason: ${trimmedReason}`,
+      type: 'DISCIPLINARY_REINSTATEMENT',
+      actionPath: '/dashboard/hr/staff',
+      emailSubject: `CEO Re-instatement Notice — ${empName} (${caseCode})`,
+      emailHeading: `Employee Re-instatement Notice (${caseCode})`,
+      emailIntro: `The CEO has reversed the dismissal for <strong>${empName}</strong> (${caseCode}) and authorized re-instatement to payroll. Please review the details below and restore HR/Payroll records if the employee was moved to the Recycle Bin.`,
+      extraRows: [
+        { label: 'Employee ID', value: String(empCode) },
+        { label: 'Designation', value: String(empDesignation) },
+        { label: 'Previous Decision', value: String(previousAction) },
+        { label: 'Updated Case Decision', value: 'Re-instated (Dismissal Reversed)' },
+        { label: 'Effective Date', value: `<strong>${effectiveDateFormatted}</strong>` },
+        { label: 'Reason Submitted by CEO', value: trimmedReason },
+        { label: 'Submitted By', value: `${ceoName} (CEO)` },
+        { label: 'Submitted On', value: submittedOnFormatted },
+        { label: 'HR Action Required', value: 'Restore employee record from Staff Management Recycle Bin (if moved) and restore payroll status.' }
+      ]
+    });
+
+    notifyPortfolioExecutiveForCase({
+      caseDoc: updatedCase,
+      senderId: req.user?.id || req.user?._id,
+      title: 'Portfolio Employee Re-instated ({CASE})',
+      message: `CEO re-instated dismissed employee {EMP} ({CASE}, under your portfolio) to payroll effective ${effectiveDateFormatted}. Reason: ${trimmedReason}`,
+      type: 'DISCIPLINARY_REINSTATEMENT',
+      extraRows: [
+        { label: 'Previous Decision', value: String(previousAction) },
+        { label: 'Updated Case Decision', value: 'Re-instated (Dismissal Reversed)' },
+        { label: 'Effective Date', value: effectiveDateFormatted },
+        { label: 'Reason Submitted by CEO', value: trimmedReason }
+      ]
+    });
+
+    return res.status(200).json({
+      success: true,
+      message: `${empName} has been re-instated to payroll effective ${effectiveDateFormatted}.`,
+      data: updatedCase
+    });
+  } catch (error) {
+    console.error("Error re-instating dismissed employee:", error);
+    res.status(500).json({ success: false, message: 'Server error processing re-instatement.' });
   }
 };

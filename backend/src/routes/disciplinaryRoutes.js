@@ -37,7 +37,9 @@ const {
   getAllCasesForIctAdmin,
   deleteCaseByIctAdmin,
   downloadCaseEvidenceZip,
-  deleteCaseEvidence
+  deleteCaseEvidence,
+  getDismissedCasesForReinstatement,
+  reinstateDismissedEmployee
 } = require('../controllers/disciplinaryController');
 
 const { authGuard } = require('../middleware/auth');
@@ -86,6 +88,7 @@ router.get('/properties', authGuard, getPropertiesToRetrieve);
 router.put('/properties/:id', authGuard, savePropertyRetrieval);
 router.get('/hr-queue', authGuard, getHrQueue);
 router.get('/all-cases', authGuard, getAllCasesForIctAdmin);
+router.get('/ceo-reinstatement', authGuard, getDismissedCasesForReinstatement);
 router.post('/', authGuard, uploadLineManager.array('files', 10), createCase);
 
 // ================= HR QUEUE WORKFLOW ROUTES ================= //
@@ -110,6 +113,7 @@ router.patch('/:id/submit', authGuard, submitToHR);
 router.patch('/:id/toggle-serious', authGuard, toggleSeriousFlag);
 router.post('/:id/smt-recommend', authGuard, submitSmtRecommendation);
 router.post('/:id/record-decision', authGuard, recordCeoDecision);
+router.post('/:id/reinstate', authGuard, reinstateDismissedEmployee);
 router.delete('/:id', authGuard, deleteDraft);
 router.get('/:id', authGuard, getCaseById);
 router.put('/:id', authGuard, uploadLineManager.array('files', 10), updateCase);

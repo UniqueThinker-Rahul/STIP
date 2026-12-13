@@ -4,6 +4,7 @@ const router = express.Router();
 const User = require('../models/User');
 const userController = require('../controllers/userController');
 const Notification = require('../models/Notification');
+const { getSystemDefaultPassword } = require('../models/SystemConfig');
 
 // 1. IMPORT MIDDLEWARE 
 const { authGuard, roleGuard } = require('../middleware/auth');
@@ -268,7 +269,10 @@ router.post('/', roleGuard('HR_ADMIN', 'ICT_ADMIN', 'ICT Admin', 'admin', 'ADMIN
     
     const hiringYear = new Date(dateOfHire).getFullYear();
     const username = `${employeeId}${hiringYear}`;
-    const password = `STIP@2026`; 
+    const configuredDefault = await getSystemDefaultPassword();
+    const password = (typeof req.body.password === 'string' && req.body.password.trim().length >= 8)
+      ? req.body.password.trim()
+      : configuredDefault;
 
     const newUser = new User({
       employeeId,

@@ -4,21 +4,12 @@ const router = express.Router();
 const mongoose = require('mongoose');
 const { authGuard, roleGuard } = require('../middleware/auth');
 const nodemailer = require('nodemailer');
+const { SystemConfig, getSystemDefaultPassword } = require('../models/SystemConfig');
 
 router.use(authGuard);
 
-// Dynamically generate the DB Schema inline if not previously registered
-const getSystemConfigModel = () => {
-  try { 
-    return mongoose.model('SystemConfig'); 
-  } catch (e) {
-    const SystemConfigSchema = new mongoose.Schema({
-      key: { type: String, required: true, unique: true },
-      value: { type: Object, required: true }
-    }, { timestamps: true });
-    return mongoose.model('SystemConfig', SystemConfigSchema);
-  }
-};
+// Reuse the shared SystemConfig model cleanly
+const getSystemConfigModel = () => SystemConfig;
 
 // GET /api/v1/config/email - Fetch current live configuration
 router.get('/email', roleGuard('ICT_ADMIN'), async (req, res) => {
@@ -114,4 +105,54 @@ router.post('/email/verify', roleGuard('ICT_ADMIN'), async (req, res) => {
     res.status(400).json({ success: false, message: error.message }); 
   }
 });
+
+// GET /api/v1/config/default-password - Fetch active system default password
+router.get('/default-password', roleGuard('ICT_ADMIN', 'ICT Admin', 'HR_ADMIN', 'HR Admin', 'ADMIN', 'admin', 'ict_admin'), async (req, res) => {
+  try {
+    const defaultPassword = await getSystemDefaultPassword();
+    res.json({
+      success: true,
+      data: { defaultPassword },
+      defaultPassword
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Failed to load system default password.' });
+  }
+});
+
+// Shared handler so POST and PUT behave identically without duplication
+async function saveDefaultPasswordHandler(req, res) {
+  try {
+    const rawPassword = req.body?.defaultPassword;
+    const trimmed = typeof rawPassword === 'string' ? rawPassword.trim() : '';
+
+    if (trimmed.length < 8) {
+      return res.status(400).json({ success: false, message: 'Default password must be at least 8 characters long.' });
+    }
+
+    await SystemConfig.findOneAndUpdate(
+      { key: 'system_default_password' },
+      {
+        value: {
+          defaultPassword: trimmed,
+          updatedBy: req.user?.username || req.user?.id || 'ICT_ADMIN'
+        }
+      },
+      { upsert: true, new: true }
+    );
+
+    res.json({
+      success: true,
+      message: 'System default password updated successfully.',
+      data: { defaultPassword: trimmed },
+      defaultPassword: trimmed
+    });
+  } catch (error) {
+    res.status(500).json({ success: false, message: 'Failed to save system default password.' });
+  }
+}
+
+router.post('/default-password', roleGuard('ICT_ADMIN', 'ICT Admin', 'ADMIN', 'admin', 'ict_admin'), saveDefaultPasswordHandler);
+router.put('/default-password', roleGuard('ICT_ADMIN', 'ICT Admin', 'ADMIN', 'admin', 'ict_admin'), saveDefaultPasswordHandler);
+
 module.exports = router;

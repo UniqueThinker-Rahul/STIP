@@ -355,3 +355,57 @@ exports.sendDisciplinaryAlertEmail = async ({
     throw error;
   }
 };
+
+exports.sendExecutiveAppraisalEmail = async ({
+  toEmail,
+  execName,
+  empName,
+  empId,
+  empTitle,
+  empDepartment,
+  mgrName,
+  quarter,
+  year,
+  iprfFactor,
+  iprfLabel,
+  awardPercent,
+  stageLabel,
+  statusSummary,
+  commentLabel = '',
+  commentText = ''
+}) => {
+  const subject = `Portfolio Appraisal Update (${stageLabel}) — ${empName} (${quarter} ${year})`;
+  const commentBlock = commentText
+    ? `<div style="background-color: #FFFBEB; border-left: 4px solid #D97706; padding: 12px 14px; margin: 16px 0; color: #92400E; font-size: 13px;">
+        <strong>${commentLabel || 'Notes'}:</strong> ${commentText}
+      </div>`
+    : '';
+
+  const content = `
+    <p>${statusSummary}</p>
+    <table style="width: 100%; border-collapse: collapse; margin: 18px 0; background-color: #FAF8F4; border-radius: 8px; overflow: hidden;">
+      <tr><td style="padding: 10px 14px; border-bottom: 1px solid #E2DDD4; width: 150px; color: #6b7280; font-weight: bold; font-size: 12px; text-transform: uppercase;">Employee</td><td style="padding: 10px 14px; border-bottom: 1px solid #E2DDD4; font-weight: bold;">${empName} <span style="color: #6b7280; font-weight: normal;">(ID: ${empId || 'N/A'})</span></td></tr>
+      <tr><td style="padding: 10px 14px; border-bottom: 1px solid #E2DDD4; color: #6b7280; font-weight: bold; font-size: 12px; text-transform: uppercase;">Position</td><td style="padding: 10px 14px; border-bottom: 1px solid #E2DDD4;">${empTitle || 'Staff'}</td></tr>
+      <tr><td style="padding: 10px 14px; border-bottom: 1px solid #E2DDD4; color: #6b7280; font-weight: bold; font-size: 12px; text-transform: uppercase;">Department</td><td style="padding: 10px 14px; border-bottom: 1px solid #E2DDD4;">${empDepartment || 'General'}</td></tr>
+      <tr><td style="padding: 10px 14px; border-bottom: 1px solid #E2DDD4; color: #6b7280; font-weight: bold; font-size: 12px; text-transform: uppercase;">Line Manager</td><td style="padding: 10px 14px; border-bottom: 1px solid #E2DDD4;">${mgrName || 'Line Manager'}</td></tr>
+      <tr><td style="padding: 10px 14px; border-bottom: 1px solid #E2DDD4; color: #6b7280; font-weight: bold; font-size: 12px; text-transform: uppercase;">Period</td><td style="padding: 10px 14px; border-bottom: 1px solid #E2DDD4;">${quarter} ${year}</td></tr>
+      <tr><td style="padding: 10px 14px; border-bottom: 1px solid #E2DDD4; color: #6b7280; font-weight: bold; font-size: 12px; text-transform: uppercase;">Stage</td><td style="padding: 10px 14px; border-bottom: 1px solid #E2DDD4; font-weight: bold; color: #0D2B55;">${stageLabel}</td></tr>
+      <tr><td style="padding: 10px 14px; ${awardPercent ? 'border-bottom: 1px solid #E2DDD4;' : ''} color: #6b7280; font-weight: bold; font-size: 12px; text-transform: uppercase;">IPRF Rating</td><td style="padding: 10px 14px; ${awardPercent ? 'border-bottom: 1px solid #E2DDD4;' : ''} color: #1E40AF; font-weight: bold;">${iprfFactor} — ${iprfLabel}</td></tr>
+      ${awardPercent ? `<tr><td style="padding: 10px 14px; color: #6b7280; font-weight: bold; font-size: 12px; text-transform: uppercase;">Est. Award</td><td style="padding: 10px 14px; color: #059669; font-weight: bold;">${awardPercent}% of base salary</td></tr>` : ''}
+    </table>
+    ${commentBlock}
+    <p>This is a portfolio oversight update for an employee assigned under your Executive profile.</p>
+  `;
+
+  try {
+    const { transporter, fromLine } = await createDynamicTransporter();
+    return await transporter.sendMail({
+      from: fromLine,
+      to: toEmail,
+      subject,
+      html: createHTMLTemplate(`Portfolio Appraisal — ${stageLabel}`, execName || 'Executive Member', content, `${PORTAL_BASE_URL}/dashboard/executive/disciplinary/appraisals`)
+    });
+  } catch (error) {
+    console.error('Error sending Executive Appraisal oversight email:', error.message || error);
+  }
+};

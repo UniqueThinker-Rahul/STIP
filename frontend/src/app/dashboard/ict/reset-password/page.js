@@ -15,6 +15,7 @@ export default function AdminPasswordReset() {
 
   // Default Password States
   const [defaultPassword, setDefaultPassword] = useState('STIP@2026'); // Fallback default
+  const [isLoadingDefault, setIsLoadingDefault] = useState(true);
   const [isSavingDefault, setIsSavingDefault] = useState(false);
   const [isMassResetting, setIsMassResetting] = useState(false);
 
@@ -57,14 +58,24 @@ export default function AdminPasswordReset() {
     }
   };
 
-  const fetchConfig = () => {
+  const fetchConfig = async () => {
+    setIsLoadingDefault(true);
     try {
-      const savedPwd = localStorage.getItem('stip_admin_default_pwd');
-      if (savedPwd) {
-        setDefaultPassword(savedPwd);
+      const res = await api.get('/config/default-password');
+      const dbPwd = res.data?.data?.defaultPassword || res.data?.defaultPassword;
+      if (dbPwd) {
+        setDefaultPassword(dbPwd);
+        try { localStorage.setItem('stip_admin_default_pwd', dbPwd); } catch {}
       }
     } catch (err) {
-      console.error("Failed to read local storage", err);
+      try {
+        const savedPwd = localStorage.getItem('stip_admin_default_pwd');
+        if (savedPwd) setDefaultPassword(savedPwd);
+      } catch (storageErr) {
+        console.error("Failed to read default password config", storageErr);
+      }
+    } finally {
+      setIsLoadingDefault(false);
     }
   };
 
@@ -99,20 +110,22 @@ export default function AdminPasswordReset() {
     });
   };
 
-  // 🚨 UPGRADE: Use Custom Modal for Saving Settings
-  const handleSaveDefaultPassword = () => {
-    if (defaultPassword.length < 8) return showDialog('alert', 'Validation Error', 'Default password must be at least 8 characters.');
+  // 🚨 UPGRADE: Persist system default password to database via backend API
+  const handleSaveDefaultPassword = async () => {
+    const trimmed = defaultPassword.trim();
+    if (trimmed.length < 8) return showDialog('alert', 'Validation Error', 'Default password must be at least 8 characters.');
     
     setIsSavingDefault(true);
     try {
-      localStorage.setItem('stip_admin_default_pwd', defaultPassword); 
-      setTimeout(() => {
-        setIsSavingDefault(false);
-        showDialog('alert', 'Success', 'Default Password preference saved successfully to this browser.');
-      }, 400); 
+      const res = await api.post('/config/default-password', { defaultPassword: trimmed });
+      const savedPwd = res.data?.data?.defaultPassword || res.data?.defaultPassword || trimmed;
+      setDefaultPassword(savedPwd);
+      try { localStorage.setItem('stip_admin_default_pwd', savedPwd); } catch {}
+      showDialog('alert', 'Success', 'System default password saved permanently to the database.');
     } catch (err) {
+      showDialog('alert', 'Error', err.response?.data?.message || 'Failed to save system default password.');
+    } finally {
       setIsSavingDefault(false);
-      showDialog('alert', 'Error', 'Failed to save preference.');
     }
   };
 
@@ -209,7 +222,7 @@ export default function AdminPasswordReset() {
             />
             <button 
               onClick={handleSaveDefaultPassword}
-              disabled={isSavingDefault}
+              disabled={isSavingDefault || isLoadingDefault}
               className="px-[16px] py-[8px] bg-[#0D2B55] text-white rounded-[8px] text-[12px] font-[800] hover:bg-[#1a3d6e] disabled:opacity-50"
             >
               {isSavingDefault ? 'Saving...' : 'Save Default'}
@@ -228,7 +241,7 @@ export default function AdminPasswordReset() {
           </div>
           <button 
             onClick={handleMassReset}
-            disabled={isMassResetting}
+            disabled={isMassResetting || isLoadingDefault}
             className="w-full py-[10px] bg-[#DC2626] text-white rounded-[8px] text-[12px] font-[800] hover:bg-[#B91C1C] disabled:opacity-50 flex items-center justify-center gap-2 shadow-sm"
           >
             {isMassResetting ? <Loader2 className="w-[14px] h-[14px] animate-spin" /> : <AlertTriangle className="w-[14px] h-[14px]" />} 

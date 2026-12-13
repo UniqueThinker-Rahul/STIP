@@ -12,7 +12,8 @@ const {
   sendManagerSubmitEmail, 
   sendHRForwardEmail, 
   sendCEOApproveEmail, 
-  sendCEORejectEmail 
+  sendCEORejectEmail,
+  sendExecutiveAppraisalEmail
 } = require('../utils/emailService');
 
 router.use(authGuard);
@@ -55,11 +56,109 @@ const dispatchNotification = async ({ senderId, recipientRole, recipientId, targ
       });
     }
 
-    // 🚨 FIX: Return full Mongoose documents so downstream email loops can access .personalDetails securely
     return recipients;
   } catch (error) {
     console.error("Notification Dispatch Error:", error);
     return [];
+  }
+};
+
+const extractEmailForRoleSafe = (user, roleContext) => {
+  const notifEmails = user?.personalDetails?.notificationEmails;
+  const readEmail = (key) => {
+    if (!notifEmails || !key) return null;
+    const val = typeof notifEmails.get === 'function' ? notifEmails.get(key) : notifEmails[key];
+    return typeof val === 'string' && val.includes('@') ? val.trim() : null;
+  };
+  let email = readEmail(roleContext);
+  if (!email && user?.security?.role) email = readEmail(user.security.role);
+  if (!email) email = readEmail('EMPLOYEE');
+  if (!email && notifEmails) {
+    const values = typeof notifEmails.values === 'function' ? Array.from(notifEmails.values()) : Object.values(notifEmails);
+    const fallback = values.find((v) => typeof v === 'string' && v.includes('@'));
+    if (fallback) email = fallback.trim();
+  }
+  if (!email && typeof user?.email === 'string' && user.email.includes('@')) email = user.email.trim();
+  return email || user?.username;
+};
+
+const getBaseFrontendUrl = () =>
+  (process.env.FRONTEND_URL || 'http://localhost:3000').split(',')[0].trim().replace(/\/$/, '') || 'http://localhost:3000';
+
+// Notify ONLY the assigned Executive Member (employmentDetails.executiveTo) via Bell & Email
+const notifyPortfolioExecutiveAppraisal = async ({
+  employeeUser,
+  senderId,
+  empName,
+  empId,
+  empTitle,
+  empDepartment,
+  mgrName,
+  quarter,
+  year,
+  iprfFactor,
+  iprfLabel,
+  awardPercent = '',
+  stageLabel,
+  statusSummary,
+  notificationType,
+  title,
+  message,
+  commentLabel = '',
+  commentText = ''
+}) => {
+  try {
+    const empObjId = employeeUser?._id || employeeUser;
+    if (!empObjId) return;
+
+    let executiveId = employeeUser?.employmentDetails?.executiveTo;
+    if (!executiveId) {
+      const freshEmp = await User.findById(empObjId).select('employmentDetails.executiveTo').lean();
+      executiveId = freshEmp?.employmentDetails?.executiveTo;
+    }
+    if (!executiveId) return;
+
+    const execUser = await User.findOne({
+      _id: executiveId,
+      'employmentDetails.isDeleted': { $ne: true },
+      'employmentDetails.isActive': { $ne: false }
+    });
+    if (!execUser) return;
+
+    const baseUrl = getBaseFrontendUrl();
+    await Notification.create({
+      recipient: execUser._id,
+      sender: senderId || undefined,
+      title,
+      message,
+      type: notificationType,
+      actionUrl: `${baseUrl}/dashboard/executive/disciplinary/appraisals`,
+      targetRole: 'EXECUTIVE'
+    });
+
+    const execEmail = extractEmailForRoleSafe(execUser, 'EXECUTIVE');
+    if (execEmail && execEmail.includes('@')) {
+      await sendExecutiveAppraisalEmail({
+        toEmail: execEmail,
+        execName: execUser.personalDetails?.firstName || 'Executive Member',
+        empName,
+        empId,
+        empTitle,
+        empDepartment,
+        mgrName,
+        quarter,
+        year,
+        iprfFactor,
+        iprfLabel,
+        awardPercent,
+        stageLabel,
+        statusSummary,
+        commentLabel,
+        commentText
+      });
+    }
+  } catch (err) {
+    console.error('Executive Appraisal Notification Error:', err);
   }
 };
 
@@ -300,6 +399,26 @@ router.post('/', roleGuard('MANAGER'), async (req, res) => {
                });
             }
           }
+
+          await notifyPortfolioExecutiveAppraisal({
+            employeeUser: emp,
+            senderId: managerId,
+            empName: employeeName,
+            empId: emp?.employeeId || 'N/A',
+            empTitle: emp?.employmentDetails?.jobTitle || 'Staff',
+            empDepartment: (emp?.employmentDetails?.officeLocation && emp.employmentDetails.officeLocation !== 'Unassigned' ? emp.employmentDetails.officeLocation : emp?.companyCode) || 'General',
+            mgrName,
+            quarter: actualQuarter,
+            year: actualYear,
+            iprfFactor: iprfScore.toFixed(1),
+            iprfLabel: getIprfLabel(iprfScore),
+            awardPercent: appraisal.stipAward !== undefined ? Number(appraisal.stipAward).toFixed(2) : '',
+            stageLabel: 'Submitted for HR Review',
+            statusSummary: `${mgrName} submitted the ${actualQuarter} ${actualYear} appraisal for <strong>${employeeName}</strong> (under your Executive portfolio) for HR review.`,
+            notificationType: 'APPRAISAL_SUBMITTED',
+            title: 'Portfolio Appraisal Submitted',
+            message: `${mgrName} submitted the ${actualQuarter} ${actualYear} appraisal for ${employeeName} to HR.`
+          });
         } catch (emailError) { 
           console.error("EMAIL SYSTEM FAILURE:", emailError.message);
         }
@@ -665,6 +784,26 @@ router.patch('/:id/approve', roleGuard('HR_ADMIN'), async (req, res) => {
            });
         }
       }
+
+      await notifyPortfolioExecutiveAppraisal({
+        employeeUser: appraisal.employeeId,
+        senderId: req.user._id || req.user.id,
+        empName,
+        empId: appraisal.employeeId?.employeeId || 'N/A',
+        empTitle: appraisal.employeeId?.employmentDetails?.jobTitle || 'Staff',
+        empDepartment: (appraisal.employeeId?.employmentDetails?.officeLocation && appraisal.employeeId.employmentDetails.officeLocation !== 'Unassigned' ? appraisal.employeeId.employmentDetails.officeLocation : appraisal.employeeId?.companyCode) || 'General',
+        mgrName,
+        quarter: qName,
+        year: qYear,
+        iprfFactor: iprfScore.toFixed(1),
+        iprfLabel: getIprfLabel(iprfScore),
+        awardPercent: (appraisal.stipAward || 0).toFixed(2),
+        stageLabel: 'Forwarded to CEO',
+        statusSummary: `HR (${hrName}) reviewed and forwarded the ${qName} ${qYear} appraisal for <strong>${empName}</strong> (under your Executive portfolio) to the CEO for final approval.`,
+        notificationType: 'APPRAISAL_FORWARDED',
+        title: 'Portfolio Appraisal Sent to CEO',
+        message: `HR forwarded the ${qName} ${qYear} appraisal for ${empName} to the CEO for final approval.`
+      });
     });
 
     res.json({ message: 'Appraisal approved by HR and queued for CEO.', status: 'WITH_CEO' });
@@ -675,7 +814,7 @@ router.patch('/:id/approve', roleGuard('HR_ADMIN'), async (req, res) => {
 router.patch('/:id/ceo-approve', roleGuard('CEO', 'HR_ADMIN', 'ADMIN', 'ICT_ADMIN'), async (req, res) => {
   try {
     const appraisal = await Appraisal.findById(req.params.id)
-      .populate('employeeId', 'personalDetails employeeId')
+      .populate('employeeId', 'personalDetails employeeId companyCode employmentDetails')
       .populate('managerId', 'personalDetails')
       .populate('appraisalQuarter', 'name year');
       
@@ -765,6 +904,26 @@ router.patch('/:id/ceo-approve', roleGuard('CEO', 'HR_ADMIN', 'ADMIN', 'ICT_ADMI
           }
         }
       }
+
+      await notifyPortfolioExecutiveAppraisal({
+        employeeUser: appraisal.employeeId,
+        senderId: req.user._id || req.user.id,
+        empName,
+        empId: appraisal.employeeId?.employeeId || 'N/A',
+        empTitle: appraisal.employeeId?.employmentDetails?.jobTitle || 'Staff',
+        empDepartment: (appraisal.employeeId?.employmentDetails?.officeLocation && appraisal.employeeId.employmentDetails.officeLocation !== 'Unassigned' ? appraisal.employeeId.employmentDetails.officeLocation : appraisal.employeeId?.companyCode) || 'General',
+        mgrName: appraisal.managerId ? `${appraisal.managerId.personalDetails?.firstName || ''} ${appraisal.managerId.personalDetails?.lastName || ''}`.trim() : 'Line Manager',
+        quarter: qName,
+        year: qYear,
+        iprfFactor: iprfScore.toFixed(1),
+        iprfLabel: getIprfLabel(iprfScore),
+        awardPercent: (appraisal.stipAward || 0).toFixed(2),
+        stageLabel: 'CEO Approved',
+        statusSummary: `The CEO (${ceoName}) officially <strong>APPROVED</strong> the ${qName} ${qYear} appraisal for <strong>${empName}</strong> (under your Executive portfolio).`,
+        notificationType: 'APPRAISAL_APPROVED',
+        title: 'Portfolio Appraisal Approved by CEO',
+        message: `The CEO approved the ${qName} ${qYear} appraisal for ${empName}.`
+      });
     });
 
     res.json({ message: 'Appraisal successfully approved by CEO.', status: 'APPROVED' });
@@ -775,7 +934,7 @@ router.patch('/:id/ceo-approve', roleGuard('CEO', 'HR_ADMIN', 'ADMIN', 'ICT_ADMI
 router.patch('/:id/reopen', roleGuard('HR_ADMIN', 'CEO'), async (req, res) => {
   try {
     const appraisal = await Appraisal.findById(req.params.id)
-      .populate('employeeId', 'personalDetails employeeId')
+      .populate('employeeId', 'personalDetails employeeId companyCode employmentDetails')
       .populate('managerId', 'personalDetails')
       .populate('appraisalQuarter', 'name year');
       
@@ -874,6 +1033,28 @@ router.patch('/:id/reopen', roleGuard('HR_ADMIN', 'CEO'), async (req, res) => {
           }
         }
       }
+
+      await notifyPortfolioExecutiveAppraisal({
+        employeeUser: appraisal.employeeId,
+        senderId: req.user._id || req.user.id,
+        empName,
+        empId: appraisal.employeeId?.employeeId || 'N/A',
+        empTitle: appraisal.employeeId?.employmentDetails?.jobTitle || 'Staff',
+        empDepartment: (appraisal.employeeId?.employmentDetails?.officeLocation && appraisal.employeeId.employmentDetails.officeLocation !== 'Unassigned' ? appraisal.employeeId.employmentDetails.officeLocation : appraisal.employeeId?.companyCode) || 'General',
+        mgrName,
+        quarter: qName,
+        year: qYear,
+        iprfFactor: iprfScore.toFixed(1),
+        iprfLabel: getIprfLabel(iprfScore),
+        awardPercent: appraisal.stipAward !== undefined ? Number(appraisal.stipAward).toFixed(2) : '',
+        stageLabel: req.user.role === 'CEO' ? 'Returned by CEO' : 'Returned by HR',
+        statusSummary: `${rejectorName} returned the ${qName} ${qYear} appraisal for <strong>${empName}</strong> (under your Executive portfolio) to the Line Manager for revision.`,
+        notificationType: 'APPRAISAL_REJECTED',
+        title: 'Portfolio Appraisal Returned for Revision',
+        message: `${rejectorName} returned the ${qName} ${qYear} appraisal for ${empName} for revision.`,
+        commentLabel: `${req.user.role === 'CEO' ? 'CEO' : 'HR'} Comment`,
+        commentText: rejectionComment
+      });
     });
 
     res.json({ message: 'Appraisal returned to Manager. Notifications dispatched.', status: newStatus });
