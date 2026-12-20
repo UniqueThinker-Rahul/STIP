@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef } from 'react';
 import api from '../../../../lib/api';
+import { getRawIprfScore } from '../../../../lib/iprf';
 import { useRouter } from 'next/navigation';
 import { Check, AlertTriangle, Calculator, ChevronDown, Info, Clock, ChevronUp, Search, ChevronLeft, ChevronRight } from 'lucide-react';
 import React from 'react';
@@ -485,6 +486,7 @@ export default function ReviewAppraisals() {
                   {currentItems.map(a => {
                     const empName = `${a.employeeId?.personalDetails?.firstName || ''} ${a.employeeId?.personalDetails?.lastName || ''}`.trim() || 'Unknown';
                     const iprf = a.calculatedResults?.finalIprfScore || 0;
+                    const rawIprf = getRawIprfScore(a);
                     const isSelected = selectedReview?._id === a._id;
                     
                     return (
@@ -502,7 +504,7 @@ export default function ReviewAppraisals() {
                         </div>
                         <div className="flex justify-between items-center text-[10px]">
                           <span className="font-[600] text-[#0369A1]">{a.period?.quarter || 'Q3'} 2026</span>
-                          <span className="text-[#6b7280]">IPRF: <span className="font-[800] text-[#0f1923]">{iprf.toFixed(1)}</span></span>
+                          <span className="text-[#6b7280]">IPRF: <span className="font-[800] text-[#0f1923]">{(rawIprf ?? iprf).toFixed(3)}</span></span>
                         </div>
                       </div>
                     );
@@ -651,7 +653,7 @@ export default function ReviewAppraisals() {
                       </div>
                       <div>
                         <div className="text-[14px] font-[800] text-[#0D2B55]">Calculated IPRF Breakdown</div>
-                        <div className="text-[11px] text-[#6b7280]">Total Score: <strong className="text-[#0D2B55]">{selectedReview.calculatedResults?.finalIprfScore?.toFixed(1) || '0.0'}</strong></div>
+                        <div className="text-[11px] text-[#6b7280]">Total Score: <strong className="text-[#0D2B55]">{(getRawIprfScore(selectedReview) ?? selectedReview.calculatedResults?.finalIprfScore ?? 0).toFixed(3)}</strong></div>
                       </div>
                     </div>
                     <ChevronDown className={`w-[20px] h-[20px] text-[#6b7280] transition-transform duration-200 ${breakdownOpen ? 'rotate-180 text-[#0D2B55]' : ''}`} />
@@ -674,8 +676,8 @@ export default function ReviewAppraisals() {
                           );
                         })}
                         <div className="mt-[8px] pt-[8px] border-t border-[#E2DDD4] flex justify-between items-center font-[800] text-[#0D2B55] text-[12px]">
-                          <span>Final Rounded IPRF →</span>
-                          <span>{selectedReview.calculatedResults?.finalIprfScore?.toFixed(1) || '0.0'}</span>
+                          <span>Total Calculation :</span>
+                          <span>{(getRawIprfScore(selectedReview) ?? selectedReview.calculatedResults?.finalIprfScore ?? 0).toFixed(3)}</span>
                         </div>
                       </div>
                     </div>

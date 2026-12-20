@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import api from '../../../../lib/api';
+import { getRawIprfScore } from '../../../../lib/iprf';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import usePersistentFilter from '../../../../hooks/usePersistentFilter';
 
@@ -248,6 +249,7 @@ export default function SubmitToCEO() {
                 const init2 = a.employeeId?.personalDetails?.lastName?.[0] || '';
                 const mgrName = a.managerId?.personalDetails?.lastName || 'Manager';
                 const iprf = a.calculatedResults?.finalIprfScore || 0;
+                const rawIprf = getRawIprfScore(a);
                 
                 return (
                   <tr key={a._id} className={`hover:bg-[#FAF8F4] transition-colors ${i % 2 === 1 ? 'bg-[#FAF8F4]/50' : 'bg-white'}`}>
@@ -277,7 +279,7 @@ export default function SubmitToCEO() {
                     </td>
                     <td className="p-[12px_16px] whitespace-nowrap text-center">
                       <span className="px-[8px] py-[3px] rounded-[4px] text-[11px] font-[800] bg-[#EFF6FF] text-[#0369A1] border border-[#BFDBFE]">
-                        {iprf.toFixed(1)}
+                        {(rawIprf ?? iprf).toFixed(3)}
                       </span>
                     </td>
                     <td className="p-[12px_16px] whitespace-nowrap text-center font-[800] text-[#059669] text-[12px]">

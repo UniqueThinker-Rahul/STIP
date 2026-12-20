@@ -12,15 +12,13 @@ import {
   X,
   Paperclip
 } from 'lucide-react';
+import { getBackendOrigin as resolveSharedBackendOrigin } from '../lib/api';
 
 const IMAGE_EXTS = new Set(['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'avif']);
 const VIDEO_EXTS = new Set(['mp4', 'webm', 'mov', 'm4v', 'ogv', 'ogg', 'mkv', 'avi']);
 const AUDIO_EXTS = new Set(['mp3', 'wav', 'aac', 'm4a', 'flac', 'oga']);
 
-export const getBackendOrigin = () => {
-  const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api/v1';
-  return apiUrl.replace(/\/api(\/v\d+)?\/?$/i, '').replace(/\/$/, '');
-};
+export const getBackendOrigin = () => resolveSharedBackendOrigin();
 
 export const extractFileName = (file) => {
   if (!file) return '';

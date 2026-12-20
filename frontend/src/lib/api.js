@@ -1,10 +1,37 @@
 import axios from 'axios';
 import Cookies from 'js-cookie';
 
+const LOOPBACK_URL_RE = /^https?:\/\/(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(:\d+)?(\/.*)?$/i;
+
+export const getApiBaseUrl = () => {
+  const configured = (process.env.NEXT_PUBLIC_API_URL || '').trim().replace(/\/$/, '');
+
+  // On remote/VPN/HTTPS origins (e.g. https://hrportal.fsmpc.com), never leak a loopback or
+  // insecure HTTP API URL into client requests — route via same-origin /api/v1 on port 443.
+  if (typeof window !== 'undefined') {
+    const host = window.location.hostname.toLowerCase();
+    const isLocalBrowser = host === 'localhost' || host === '127.0.0.1' || host === '::1';
+
+    if (configured) {
+      const isLoopbackTarget = LOOPBACK_URL_RE.test(configured);
+      const isMixedContent = window.location.protocol === 'https:' && /^http:\/\//i.test(configured);
+      if ((!isLoopbackTarget || isLocalBrowser) && !isMixedContent) {
+        return configured;
+      }
+    }
+    return '/api/v1';
+  }
+
+  return configured && !LOOPBACK_URL_RE.test(configured) ? configured : '/api/v1';
+};
+
+export const getBackendOrigin = () => {
+  return getApiBaseUrl().replace(/\/api(\/v\d+)?\/?$/i, '').replace(/\/$/, '');
+};
+
 // Create an Axios instance
 const api = axios.create({
-  // 🚨 CRITICAL FIX: Use the environment variable FIRST. Fall back to localhost ONLY if the variable doesn't exist.
-  baseURL: process.env.NEXT_PUBLIC_API_URL || 'http://localhost:5000/api/v1',
+  baseURL: getApiBaseUrl(),
   headers: {
     'Content-Type': 'application/json',
   },
@@ -13,6 +40,9 @@ const api = axios.create({
 
 // Intercept outgoing requests
 api.interceptors.request.use((config) => {
+  if (!config.baseURL || config.baseURL === api.defaults.baseURL) {
+    config.baseURL = getApiBaseUrl();
+  }
   const token = Cookies.get('stip_token');
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;

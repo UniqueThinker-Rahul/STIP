@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useMemo } from "react";
 import api from '../../../../lib/api';
+import { getRawIprfScore } from '../../../../lib/iprf';
 import usePersistentFilter from '../../../../hooks/usePersistentFilter';
 
 /* ── stylesheet ── */
@@ -686,7 +687,8 @@ export default function BoardReportPage() {
 
         const app = quarterAppraisals.find(a => String(a.employeeId?._id || a.employeeId) === String(u._id));
         const status = app?.workflow?.status?.replace(/_/g, ' ') || 'UNKNOWN';
-        const iprf = app?.calculatedResults?.finalIprfScore?.toFixed(2) || '0.00';
+        const rawIprf = getRawIprfScore(app);
+        const iprf = rawIprf !== null ? rawIprf.toFixed(3) : '0.000';
 
         rows.push([
           index + 1,

@@ -4,6 +4,7 @@ import React, { useState, useEffect } from 'react';
 import { Download, Loader2, Info, Lock, Eye, X } from 'lucide-react';
 import * as XLSX from 'xlsx';
 import api from '../../../../lib/api';
+import { getRawIprfScore } from '../../../../lib/iprf';
 import usePersistentFilter from '../../../../hooks/usePersistentFilter';
 
 import jsPDF from 'jspdf';
@@ -252,6 +253,11 @@ const resolveEmployeeManagerName = (u, app, allUsers = []) => {
 
 const getNumericRatingValue = (app) => {
   if (!app) return null;
+  const computedRaw = getRawIprfScore(app);
+  if (computedRaw !== null) {
+    return computedRaw;
+  }
+
   const rawScore =
     app?.calculatedResults?.finalIprfScore ??
     app?.finalIprfScore ??
@@ -329,7 +335,7 @@ const buildManagerCommentsRecords = (allUsers, relevantAppraisals, filterOptions
       jobTitle,
       departmentCompany: deptOrCompany,
       managerName: mgrName,
-      ratingScore: numericRating !== null ? numericRating.toFixed(2) : '—',
+      ratingScore: numericRating !== null ? numericRating.toFixed(3) : '—',
       commentDate,
       criterionComments,
       conclusionComment,
@@ -770,15 +776,11 @@ export default function CEOReports() {
           return (matchesId || matchesQNum) && matchesYear;
         });
 
-        const rawScore = matchingAppraisal?.calculatedResults?.finalIprfScore;
-        const numericScore =
-          rawScore !== null && rawScore !== undefined && rawScore !== '' && !Number.isNaN(Number(rawScore))
-            ? Number(rawScore)
-            : null;
+        const numericScore = getRawIprfScore(matchingAppraisal);
 
         if (numericScore !== null) {
           validRatings.push(numericScore);
-          return Number(numericScore.toFixed(2));
+          return numericScore.toFixed(3);
         }
 
         return 'NA';
@@ -790,7 +792,7 @@ export default function CEOReports() {
         : null;
 
       const averageCell =
-        overallAverage !== null ? Number(overallAverage.toFixed(2)) : 'NA';
+        overallAverage !== null ? overallAverage.toFixed(3) : 'NA';
 
       return [
         empId,
@@ -1397,7 +1399,8 @@ export default function CEOReports() {
               const app = emp.quartersData[qName];
               if (app) {
                 const ratingCode = getAppraisalRatingCode(app);
-                const scoreVal = app.calculatedResults?.finalIprfScore !== undefined ? app.calculatedResults.finalIprfScore.toFixed(2) : '—';
+                const rawScore = getRawIprfScore(app);
+                const scoreVal = rawScore !== null ? rawScore.toFixed(3) : '—';
                 const label = `${scoreVal} — ${RATING_DEFINITIONS[ratingCode]?.title || ratingCode}`;
 
                 if (selectedPerformanceFilter === 'ALL') {
@@ -1462,7 +1465,8 @@ export default function CEOReports() {
             const companyDept = `${a.employeeId?.companyCode || 'FSM'} - ${a.employeeId?.employmentDetails?.department || 'N/A'}`;
             const jobTitle = a.employeeId?.employmentDetails?.jobTitle || 'N/A';
             const mgrName = `${a.managerId?.personalDetails?.firstName || ''} ${a.managerId?.personalDetails?.lastName || ''}`.trim() || 'Unassigned';
-            const iprfScore = a.calculatedResults?.finalIprfScore ? a.calculatedResults.finalIprfScore.toFixed(2) : '—';
+            const rawScore = getRawIprfScore(a);
+            const iprfScore = rawScore !== null ? rawScore.toFixed(3) : '—';
             const ratingLabel = RATING_DEFINITIONS[ratingCode]?.fullLabel || ratingCode;
             const status = a.workflow?.status || 'SUBMITTED';
 

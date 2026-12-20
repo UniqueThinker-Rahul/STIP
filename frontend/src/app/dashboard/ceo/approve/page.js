@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { Calculator, ChevronDown, ChevronUp, Info, AlertTriangle, Clock, Check, Eye, ChevronLeft, ChevronRight } from 'lucide-react';
 import React from 'react';
 import api from '../../../../lib/api';
+import { getRawIprfScore } from '../../../../lib/iprf';
 import usePersistentFilter from '../../../../hooks/usePersistentFilter';
 
 // 🚨 BUG FIX: Mapped IDs perfectly to match the backend DB schema ('deliveredResults' and 'behaviors')
@@ -422,6 +423,7 @@ export default function CEOApproveAppraisals() {
                   const jobTitle = a.employeeId?.employmentDetails?.jobTitle || 'Staff';
                   
                   const iprf = a.calculatedResults?.finalIprfScore || 0;
+                  const rawIprf = getRawIprfScore(a) ?? iprf;
                   const prMonths = a.employeeId?.employmentDetails?.prorateValue || 12;
                   const proRataValue = prMonths / 12;
                   
@@ -468,8 +470,8 @@ export default function CEOApproveAppraisals() {
                       </td>
 
                       <td className="p-[12px_16px] whitespace-nowrap text-center">
-                        <span className={`px-[8px] py-[4px] rounded-[6px] text-[11px] font-[800] ${iprfStyle(iprf)}`}>
-                          {iprf.toFixed(1)} — {iprfLabel(iprf)}
+                        <span className={`px-[8px] py-[4px] rounded-[6px] text-[11px] font-[800] ${iprfStyle(rawIprf)}`}>
+                          {rawIprf.toFixed(3)}
                         </span>
                       </td>
                       <td className="p-[12px_16px] whitespace-nowrap text-center font-[700] text-[#059669]">
@@ -646,8 +648,8 @@ export default function CEOApproveAppraisals() {
                         );
                       })}
                       <div className="mt-[8px] pt-[8px] border-t border-[#E2DDD4] flex justify-between items-center font-[800] text-[#0D2B55] text-[12px]">
-                        <span>Final Rounded IPRF →</span>
-                        <span>{detailsModal.data.calculatedResults?.finalIprfScore?.toFixed(1) || '0.0'}</span>
+                        <span>Total Calculation :</span>
+                        <span>{(getRawIprfScore(detailsModal.data) ?? detailsModal.data.calculatedResults?.finalIprfScore ?? 0).toFixed(3)}</span>
                       </div>
                     </div>
                   </div>

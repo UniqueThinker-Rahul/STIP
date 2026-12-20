@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef } from 'react';
 import api from '../../../../lib/api';
+import { getRawIprfScore } from '../../../../lib/iprf';
 import { Search, ChevronDown, ChevronLeft, ChevronRight, MessageSquare } from 'lucide-react';
 import usePersistentFilter from '../../../../hooks/usePersistentFilter';
 
@@ -436,7 +437,8 @@ export default function CEOAllAppraisals() {
       const qtrName = `"${qtrNameFull}"`;
       
       const iprf = a.calculatedResults?.finalIprfScore || 0;
-      const score = `"${a.isMissing ? 'N/A' : iprf.toFixed(1)}"`;
+      const rawIprf = getRawIprfScore(a);
+      const score = `"${a.isMissing || rawIprf === null ? 'N/A' : rawIprf.toFixed(3)}"`;
       
       const prMonths = a.employeeId?.employmentDetails?.prorateValue || 12;
       const proRataValue = prMonths / 12;
@@ -733,6 +735,7 @@ export default function CEOAllAppraisals() {
                   const qtrNameFull = getQuarterName(appQuarterId);
                   
                   const iprf = a.calculatedResults?.finalIprfScore || 0;
+                  const rawIprf = getRawIprfScore(a);
                   const prMonths = a.employeeId?.employmentDetails?.prorateValue || 12;
                   const proRataValue = prMonths / 12;
                   
@@ -779,14 +782,12 @@ export default function CEOAllAppraisals() {
                         </span>
                       </td>
                       <td className="p-[12px_16px] whitespace-nowrap text-center">
-                        {a.isMissing ? (
-                           <span className="text-[#6b7280] font-bold">—</span>
-                        ) : iprf > 0 ? (
-                          <span className={`px-[8px] py-[4px] rounded-[6px] text-[11px] font-[800] border ${iprfStyle(iprf)}`}>
-                            {iprf.toFixed(1)} ({iprfLabel(iprf)})
-                          </span>
+                        {a.isMissing || rawIprf === null ? (
+                           <span className="text-[11px] font-[800] text-[#6b7280]">—</span>
                         ) : (
-                          <span className="text-[11px] font-[800] text-[#6b7280">—</span>
+                          <span className={`px-[8px] py-[4px] rounded-[6px] text-[11px] font-[800] border ${iprfStyle(rawIprf)}`}>
+                            {rawIprf.toFixed(3)}
+                          </span>
                         )}
                       </td>
                       <td className="p-[12px_16px] whitespace-nowrap text-center font-[600] text-[#0D2B55]">
@@ -896,8 +897,8 @@ export default function CEOAllAppraisals() {
 
               <div className="grid grid-cols-2 md:grid-cols-4 gap-[12px] mb-[24px]">
                 <div className="bg-[#FAF8F4] p-[12px_16px] rounded-[10px] border border-[#E2DDD4]">
-                  <div className="text-[10px] font-[800] text-[#6b7280] uppercase tracking-widest mb-[4px]">Final IPRF</div>
-                  <div className="text-[22px] font-[800] text-[#1E40AF]">{selectedAppraisal.calculatedResults?.finalIprfScore?.toFixed(1) || '0.0'}</div>
+                  <div className="text-[10px] font-[800] text-[#6b7280] uppercase tracking-widest mb-[4px]">IPRF Score</div>
+                  <div className="text-[22px] font-[800] text-[#1E40AF]">{(() => { const r = getRawIprfScore(selectedAppraisal); return r !== null ? r.toFixed(3) : '0.000'; })()}</div>
                 </div>
                 <div className="bg-[#FAF8F4] p-[12px_16px] rounded-[10px] border border-[#E2DDD4]">
                   <div className="text-[10px] font-[800] text-[#6b7280] uppercase tracking-widest mb-[4px]">STIP Award</div>

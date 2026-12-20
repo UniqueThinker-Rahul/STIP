@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef, Suspense } from 'react';
 import {
-  Paperclip, Plus, ChevronDown, Loader2, X, AlertTriangle, Trash2
+  Paperclip, Plus, ChevronDown, Loader2, X, AlertTriangle, Trash2, CheckCircle2
 } from 'lucide-react';
 import { useSearchParams, useRouter } from 'next/navigation';
 import api from '../../../../../lib/api';
@@ -159,6 +159,34 @@ function RaiseCaseForm() {
   // Modal State for "View History"
   const [viewingCase, setViewingCase] = useState(null);
   const [evidenceSourceFilter, setEvidenceSourceFilter] = useState('ALL');
+  const [blockingAlert, setBlockingAlert] = useState({ open: false, title: '', message: '', variant: 'warning' });
+  const alertDialogRef = useRef(null);
+  const alertOkBtnRef = useRef(null);
+  const alertResolverRef = useRef(null);
+
+  useEffect(() => {
+    const dialog = alertDialogRef.current;
+    if (!dialog) return;
+    if (blockingAlert.open) {
+      if (!dialog.open) dialog.showModal();
+      alertOkBtnRef.current?.focus();
+    } else if (dialog.open) {
+      dialog.close();
+    }
+  }, [blockingAlert.open]);
+
+  const showBlockingAlert = ({ title, message, variant = 'warning' }) =>
+    new Promise((resolve) => {
+      alertResolverRef.current = resolve;
+      setBlockingAlert({ open: true, title, message, variant });
+    });
+
+  const handleConfirmBlockingAlert = () => {
+    const resolve = alertResolverRef.current;
+    alertResolverRef.current = null;
+    setBlockingAlert((prev) => ({ ...prev, open: false }));
+    if (typeof resolve === 'function') resolve();
+  };
 
   useEffect(() => {
     setEvidenceSourceFilter('ALL');
@@ -331,11 +359,19 @@ function RaiseCaseForm() {
 
   const handleSubmit = async (isDraft) => {
     if (!selectedEmployee) {
-      alert("Please select an employee first.");
+      await showBlockingAlert({
+        title: 'Employee Required',
+        message: 'Please select an employee first.',
+        variant: 'warning'
+      });
       return;
     }
     if (!statement.trim()) {
-      alert("Please provide a statement of facts.");
+      await showBlockingAlert({
+        title: 'Statement Required',
+        message: 'Please provide a statement of facts.',
+        variant: 'warning'
+      });
       return;
     }
 
@@ -363,11 +399,19 @@ function RaiseCaseForm() {
 
       if (editId) {
         await api.put(`/disciplinary/${editId}`, formData, multipartConfig);
-        alert(isDraft ? "Draft successfully updated!" : "Case updated and submitted to HR!");
+        await showBlockingAlert({
+          title: isDraft ? 'Draft Updated' : 'Case Submitted',
+          message: isDraft ? 'Draft successfully updated!' : 'Case updated and submitted to HR!',
+          variant: 'success'
+        });
         router.push('/dashboard/manager/disciplinary/team');
       } else {
         await api.post('/disciplinary', formData, multipartConfig);
-        alert(isDraft ? "Draft successfully saved to Database!" : "Case officially submitted to HR Database!");
+        await showBlockingAlert({
+          title: isDraft ? 'Draft Saved' : 'Case Submitted',
+          message: isDraft ? 'Draft successfully saved to Database!' : 'Case officially submitted to HR Database!',
+          variant: 'success'
+        });
 
         setSelectedEmployee(null);
         setOffences([{ id: 1, offence: '', action: '', occurrence: '1st occurrence' }]);
@@ -381,7 +425,11 @@ function RaiseCaseForm() {
 
     } catch (error) {
       console.error("Database Save Error:", error);
-      alert(error.response?.data?.message || "Failed to save to Database.");
+      await showBlockingAlert({
+        title: 'Submission Warning',
+        message: error.response?.data?.message || 'Failed to save to Database.',
+        variant: 'error'
+      });
     } finally {
       setIsSubmitting(false);
     }
@@ -961,6 +1009,83 @@ function RaiseCaseForm() {
           </div>
         </div>
       )}
+
+      {/* Centered Blocking Popup/Warning Modal (requires explicit OK click) */}
+      <style>{`
+        dialog.raise-blocking-dialog:modal {
+          overscroll-behavior: contain;
+        }
+        dialog.raise-blocking-dialog::backdrop {
+          background: rgba(15, 23, 42, 0.6);
+          backdrop-filter: blur(4px);
+          overflow: hidden;
+          overscroll-behavior: contain;
+        }
+      `}</style>
+      <dialog
+        ref={alertDialogRef}
+        {...{ closedby: 'none' }}
+        aria-labelledby="raise-alert-title"
+        aria-describedby="raise-alert-message"
+        onCancel={(e) => e.preventDefault()}
+        onClose={(e) => {
+          const dlg = e.currentTarget;
+          if (alertResolverRef.current && !dlg.open) {
+            requestAnimationFrame(() => {
+              if (alertResolverRef.current && !dlg.open) {
+                dlg.showModal();
+              }
+            });
+          }
+        }}
+        className="raise-blocking-dialog m-auto p-0 bg-transparent border-0 max-w-md w-[calc(100%-2rem)] shadow-none"
+      >
+        <div className="bg-white rounded-2xl border border-[#E2DDD4] shadow-2xl overflow-hidden font-sans">
+          <div className="px-6 py-4 border-b border-[#E2DDD4] bg-[#FAF8F4] flex items-center gap-3">
+            <div
+              className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
+                blockingAlert.variant === 'success'
+                  ? 'bg-emerald-100 text-emerald-700'
+                  : blockingAlert.variant === 'error'
+                    ? 'bg-red-100 text-red-600'
+                    : 'bg-amber-100 text-amber-700'
+              }`}
+            >
+              {blockingAlert.variant === 'success' ? (
+                <CheckCircle2 size={20} />
+              ) : (
+                <AlertTriangle size={20} />
+              )}
+            </div>
+            <h1 id="raise-alert-title" className="text-[16px] font-bold text-[#0D2B55]">
+              {blockingAlert.title || 'Notice'}
+            </h1>
+          </div>
+
+          <div className="p-6">
+            <p id="raise-alert-message" className="text-sm text-slate-700 leading-relaxed whitespace-pre-wrap">
+              {blockingAlert.message}
+            </p>
+            <div className="mt-6 flex justify-end">
+              <button
+                ref={alertOkBtnRef}
+                type="button"
+                autoFocus
+                onClick={handleConfirmBlockingAlert}
+                className={`px-6 py-2 text-white text-xs font-bold rounded-lg shadow-sm transition-colors cursor-pointer ${
+                  blockingAlert.variant === 'error'
+                    ? 'bg-red-600 hover:bg-red-700'
+                    : blockingAlert.variant === 'success'
+                      ? 'bg-[#059669] hover:bg-[#047857]'
+                      : 'bg-[#0D2B55] hover:bg-[#153B70]'
+                }`}
+              >
+                OK
+              </button>
+            </div>
+          </div>
+        </div>
+      </dialog>
 
     </div>
   );

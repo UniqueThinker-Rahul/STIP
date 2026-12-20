@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, Suspense, useRef } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Save, Send, AlertTriangle, ChevronDown, Check, Loader2, User, Info, Calendar, Calculator, Search, MessageSquare, ShieldCheck, X } from 'lucide-react';
+import { Save, Send, AlertTriangle, ChevronDown, ChevronUp, Check, Loader2, User, Info, Calendar, Calculator, Search, MessageSquare, ShieldCheck, ShieldAlert, FileText, X } from 'lucide-react';
 import api from '../../../../lib/api'; 
 import usePersistentFilter from '../../../../hooks/usePersistentFilter';
 
@@ -150,6 +150,8 @@ function NewAppraisalForm() {
   const [quarterStatuses, setQuarterStatuses] = useState({});
   const [teamSubmissionsMap, setTeamSubmissionsMap] = useState({});
   const [teamExactStatusMap, setTeamExactStatusMap] = useState({}); 
+  const [caseHistoryState, setCaseHistoryState] = useState({ staffId: '', cases: [], error: false });
+  const [expandedCaseId, setExpandedCaseId] = useState(null);
 
   const [openDropdown, setOpenDropdown] = useState(null);
   const [searchQueries, setSearchQueries] = useState({ emp: '', title: '' });
@@ -379,6 +381,26 @@ function NewAppraisalForm() {
   }, [selectedStaffId, draftId, team, dbQuarters, teamSubmissionsMap, filterQuarter]);
 
   useEffect(() => {
+    if (!selectedStaffId) return;
+
+    let cancelled = false;
+    api.get(`/disciplinary/employee/${selectedStaffId}`)
+      .then((res) => {
+        if (cancelled) return;
+        const rawCases = Array.isArray(res.data?.data) ? res.data.data : [];
+        setCaseHistoryState({ staffId: selectedStaffId, cases: rawCases, error: false });
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setCaseHistoryState({ staffId: selectedStaffId, cases: [], error: true });
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedStaffId]);
+
+  useEffect(() => {
     const handleClickOutside = (event) => {
       if (dropdownRef.current && !dropdownRef.current.contains(event.target)) {
         setOpenDropdown(null);
@@ -389,6 +411,9 @@ function NewAppraisalForm() {
   }, []);
 
   const selectedStaff = team.find(s => s._id === selectedStaffId);
+  const loadingCases = Boolean(selectedStaffId) && caseHistoryState.staffId !== selectedStaffId;
+  const casesError = Boolean(selectedStaffId) && caseHistoryState.staffId === selectedStaffId && caseHistoryState.error;
+  const employeeCases = (selectedStaffId && caseHistoryState.staffId === selectedStaffId) ? caseHistoryState.cases : [];
   const ratedCount = Object.values(scores).filter(v => v !== null).length;
   
   let rawIPRF = CRITERIA.reduce((sum, c) => sum + ((scores[c.id] || 0) * c.wt), 0);
@@ -440,6 +465,41 @@ function NewAppraisalForm() {
     proRata = prMonths / 12;
   }
 
+  const formatMaxThreeDecimals = (val) => {
+    const num = Number(val);
+    if (!Number.isFinite(num)) return '0';
+    const rounded = Math.round(num * 1000) / 1000;
+    return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(3);
+  };
+  const formattedPrMonths = formatMaxThreeDecimals(prMonths);
+
+  const formatCaseStatus = (c) => {
+    const wf = c?.hrWorkflowStatus || '';
+    if (c?.status === 'CLOSED' || wf === 'CLOSED') {
+      return { label: 'Closed', badgeClass: 'bg-emerald-50 text-emerald-700 border-emerald-200', isOpen: false };
+    }
+    if (wf === 'WITH_CEO') {
+      return { label: 'With CEO', badgeClass: 'bg-purple-50 text-purple-700 border-purple-200', isOpen: true };
+    }
+    if (wf === 'WITH_SMT') {
+      return { label: 'With SMT', badgeClass: 'bg-indigo-50 text-indigo-700 border-indigo-200', isOpen: true };
+    }
+    if (wf === 'AWAITING_RESPONSE') {
+      return { label: 'Awaiting Response', badgeClass: 'bg-amber-50 text-amber-700 border-amber-200', isOpen: true };
+    }
+    if (wf === 'INVESTIGATION_COMPLETE' || wf === 'DECISION_READY') {
+      return {
+        label: wf === 'INVESTIGATION_COMPLETE' ? 'Investigation Complete' : 'Decision Ready',
+        badgeClass: 'bg-blue-50 text-blue-700 border-blue-200',
+        isOpen: true
+      };
+    }
+    if (c?.status === 'UNDER_INVESTIGATION') {
+      return { label: 'Under Investigation', badgeClass: 'bg-amber-50 text-amber-700 border-amber-200', isOpen: true };
+    }
+    return { label: 'With HR', badgeClass: 'bg-orange-50 text-orange-700 border-orange-200', isOpen: true };
+  };
+
   const stipAwardPct = (CP * calculatedIPRF * proRata * 100).toFixed(2);
 
   const availableYears = [...new Set(dbQuarters.map(q => q.year?.toString() || new Date().getFullYear().toString()))].sort((a, b) => b - a);
@@ -472,6 +532,8 @@ function NewAppraisalForm() {
 
   const handleClear = () => {
     setSelectedStaffId('');
+    setCaseHistoryState({ staffId: '', cases: [], error: false });
+    setExpandedCaseId(null);
     setScores({ expectedResults: null, initiative: null, safeWorking: null, jobCompetence: null, dependability: null, adaptability: null });
     setCriterionComments({ expectedResults: '', initiative: '', safeWorking: '', jobCompetence: '', dependability: '', adaptability: '' });
     setFormData({ title: '', epJustification: '', extraComment: '' });
@@ -482,6 +544,7 @@ function NewAppraisalForm() {
 
   const handleEmpSelect = (id) => {
     if (!id) { handleClear(); return; }
+    setExpandedCaseId(null);
     setSelectedStaffId(id);
     const emp = team.find(e => e._id === id);
     if (emp) {
@@ -908,7 +971,7 @@ ${criterionComments.expectedResults || (scores.expectedResults === 1.0 ? 'No com
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div className="flex flex-col gap-1 sm:col-span-2">
                       <label className="text-[11px] font-[600] text-[#0D2B55]">Pro-Rata Value <span className="text-[9px] font-[700] bg-gray-200 text-gray-500 px-1.5 py-0.5 rounded ml-1 uppercase">Calculated</span></label>
-                      <input readOnly value={`${proRata.toFixed(3)} (${prMonths} months)`} className="p-2 border border-dashed border-gray-200 rounded-lg text-xs font-bold text-[#0D2B55] bg-gray-50 cursor-default" />
+                      <input readOnly value={`${proRata.toFixed(3)} (${formattedPrMonths} months)`} className="p-2 border border-dashed border-gray-200 rounded-lg text-xs font-bold text-[#0D2B55] bg-gray-50 cursor-default" />
                     </div>
                     
                     <div className="flex flex-col gap-1">
@@ -1182,7 +1245,7 @@ ${criterionComments.expectedResults || (scores.expectedResults === 1.0 ? 'No com
                       </span>
                     </div>
                     <div className="flex justify-between mt-2 pt-2 border-t border-gray-50"><span className="text-gray-500">Pro-Rata</span><span className="font-bold text-[#0D2B55]">{proRata.toFixed(3)}</span></div>
-                    <div className="flex justify-between"><span className="text-gray-500">Months</span><span className="font-bold text-[#0D2B55]">{prMonths}/12</span></div>
+                    <div className="flex justify-between"><span className="text-gray-500">Months</span><span className="font-bold text-[#0D2B55]">{formattedPrMonths}/12</span></div>
                   </div>
                   <div className="mt-3">
                     <div className="flex justify-between text-[10px] mb-1"><span className="text-gray-500">Year coverage</span><span className="font-bold text-green-600">{Math.round(proRata * 100)}%</span></div>
@@ -1192,6 +1255,197 @@ ${criterionComments.expectedResults || (scores.expectedResults === 1.0 ? 'No com
               )}
             </div>
           </div>
+
+          {selectedStaff && (() => {
+            const openCaseCount = employeeCases.filter((c) => formatCaseStatus(c).isOpen).length;
+            const closedCaseCount = employeeCases.length - openCaseCount;
+            return (
+              <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
+                <div className="px-4 py-3 border-b border-gray-100 flex items-center justify-between bg-slate-50">
+                  <div className="flex items-center gap-3">
+                    <div className={`w-[30px] h-[30px] rounded-[7px] flex items-center justify-center shrink-0 ${openCaseCount > 0 ? 'bg-red-50 text-red-600' : 'bg-[#F0F9FF] text-[#0D2B55]'}`}>
+                      <ShieldAlert className="w-4 h-4" />
+                    </div>
+                    <div>
+                      <div className="text-sm font-bold text-[#0D2B55]">Case History</div>
+                      <div className="text-[10px] text-gray-500">Disciplinary records to consider</div>
+                    </div>
+                  </div>
+                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                    loadingCases
+                      ? 'bg-slate-100 text-slate-500 border-slate-200'
+                      : openCaseCount > 0
+                        ? 'bg-red-50 text-red-700 border-red-200'
+                        : employeeCases.length > 0
+                          ? 'bg-amber-50 text-amber-700 border-amber-200'
+                          : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                  }`}>
+                    {loadingCases ? '...' : `${employeeCases.length} ${employeeCases.length === 1 ? 'Case' : 'Cases'}`}
+                  </span>
+                </div>
+
+                <div className="p-4">
+                  {loadingCases ? (
+                    <div className="flex items-center justify-center gap-2 py-5 text-xs text-gray-500">
+                      <Loader2 className="w-4 h-4 animate-spin text-[#0D2B55]" />
+                      <span>Loading case history...</span>
+                    </div>
+                  ) : casesError ? (
+                    <div className="p-3 rounded-lg bg-red-50 border border-red-100 text-[11px] text-red-700 text-center">
+                      Unable to load disciplinary case history right now.
+                    </div>
+                  ) : employeeCases.length === 0 ? (
+                    <div className="p-3 rounded-lg bg-[#FAF8F4] border border-gray-200 text-xs text-gray-500 text-center">
+                      No disciplinary case history on record for this employee.
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      <div className="flex items-center justify-between text-[10px] font-bold px-2.5 py-1.5 rounded-md bg-slate-50 border border-gray-200 text-gray-600">
+                        <span>Total: {employeeCases.length}</span>
+                        <span className={openCaseCount > 0 ? 'text-red-600' : 'text-gray-500'}>Open: {openCaseCount}</span>
+                        <span className="text-emerald-700">Closed: {closedCaseCount}</span>
+                      </div>
+
+                      <div className="max-h-[280px] overflow-y-auto space-y-2 pr-1">
+                        {employeeCases.map((c) => {
+                          const statusMeta = formatCaseStatus(c);
+                          const caseCode = c.caseId || `DC-${String(c._id || '').slice(-4).toUpperCase()}`;
+                          const raisedDate = c.dateRaised || c.createdAt;
+                          const formattedDate = raisedDate
+                            ? new Date(raisedDate).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' })
+                            : '—';
+                          const primaryOffence = c.offences?.[0];
+                          const extraOffenceCount = Math.max(0, (c.offences?.length || 0) - 1);
+                          const outcomeText = c.finalAction || c.hrRecommendedAction || primaryOffence?.action || '';
+                          const isExpanded = expandedCaseId === c._id;
+
+                          return (
+                            <div key={c._id} className="rounded-lg border border-gray-200 bg-[#FAF8F4] p-2.5 text-xs">
+                              <div className="flex items-center justify-between gap-2 mb-1">
+                                <div className="flex items-center gap-1.5 min-w-0">
+                                  <span className="font-mono font-bold text-[#0D2B55] text-[11px]">{caseCode}</span>
+                                  <span className="text-[10px] text-gray-400">•</span>
+                                  <span className="text-[10px] text-gray-500">{formattedDate}</span>
+                                </div>
+                                <div className="flex items-center gap-1 shrink-0">
+                                  {c.isSerious && (
+                                    <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-red-100 text-red-700 border border-red-200">
+                                      Serious
+                                    </span>
+                                  )}
+                                  <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold border ${statusMeta.badgeClass}`}>
+                                    {statusMeta.label}
+                                  </span>
+                                </div>
+                              </div>
+
+                              <div className="text-[11px] font-semibold text-gray-800 leading-snug">
+                                {primaryOffence?.offence || 'Disciplinary Matter'}
+                                {extraOffenceCount > 0 && (
+                                  <span className="ml-1 text-[10px] font-normal text-gray-500">+{extraOffenceCount} more</span>
+                                )}
+                              </div>
+
+                              <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] text-gray-600">
+                                {primaryOffence?.occurrence && (
+                                  <span className="font-semibold text-gray-700">{primaryOffence.occurrence}</span>
+                                )}
+                                {outcomeText && (
+                                  <>
+                                    <span className="text-gray-300">•</span>
+                                    <span>
+                                      <span className="text-gray-500">{c.finalAction ? 'Outcome:' : 'Action:'}</span>{' '}
+                                      <span className="font-bold text-[#0D2B55]">{outcomeText}</span>
+                                    </span>
+                                  </>
+                                )}
+                                {c.reinstatement?.isReinstated && (
+                                  <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-blue-50 text-blue-700 border border-blue-200">
+                                    Reinstated
+                                  </span>
+                                )}
+                              </div>
+
+                              <div className="mt-1.5 flex justify-end">
+                                <button
+                                  type="button"
+                                  aria-expanded={isExpanded}
+                                  onClick={() => setExpandedCaseId(isExpanded ? null : c._id)}
+                                  className="text-[10px] font-bold text-[#0D2B55] hover:underline flex items-center gap-1 cursor-pointer"
+                                >
+                                  <FileText className="w-3 h-3" />
+                                  {isExpanded ? 'Hide Details' : 'View Details'}
+                                  {isExpanded ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                                </button>
+                              </div>
+
+                              {isExpanded && (
+                                <div className="mt-2 pt-2 border-t border-gray-200 space-y-1.5 text-[10px] text-gray-700">
+                                  {c.offences?.length > 1 && (
+                                    <div>
+                                      <div className="font-bold text-[#0D2B55] mb-0.5">All Offences:</div>
+                                      <ul className="list-disc pl-4 space-y-0.5">
+                                        {c.offences.map((off, idx) => (
+                                          <li key={idx}>
+                                            {off.offence} ({off.occurrence} — {off.action})
+                                          </li>
+                                        ))}
+                                      </ul>
+                                    </div>
+                                  )}
+                                  {c.statement && (
+                                    <div>
+                                      <span className="font-bold text-[#0D2B55]">Facts: </span>
+                                      <span className="whitespace-pre-wrap">{c.statement}</span>
+                                    </div>
+                                  )}
+                                  {c.investigationDetails?.findings && (
+                                    <div>
+                                      <span className="font-bold text-[#0D2B55]">HR Findings: </span>
+                                      <span>{c.investigationDetails.findings}</span>
+                                    </div>
+                                  )}
+                                  {c.hrRationale && (
+                                    <div>
+                                      <span className="font-bold text-[#0D2B55]">HR Rationale: </span>
+                                      <span>{c.hrRationale}</span>
+                                    </div>
+                                  )}
+                                  {c.smtRecommendation?.action && (
+                                    <div>
+                                      <span className="font-bold text-[#0D2B55]">SMT Rec.: </span>
+                                      <span>{c.smtRecommendation.action}{c.smtRecommendation.rationale ? ` — ${c.smtRecommendation.rationale}` : ''}</span>
+                                    </div>
+                                  )}
+                                  {c.employeeResponse && (
+                                    <div>
+                                      <span className="font-bold text-[#0D2B55]">Employee Response: </span>
+                                      <span>{c.employeeResponse}</span>
+                                    </div>
+                                  )}
+                                  {c.ceoNote && (
+                                    <div>
+                                      <span className="font-bold text-[#0D2B55]">CEO Note: </span>
+                                      <span>{c.ceoNote}</span>
+                                    </div>
+                                  )}
+                                  {Array.isArray(c.attachedFiles) && c.attachedFiles.length > 0 && (
+                                    <div className="text-gray-500">
+                                      Attached Evidence: <span className="font-bold text-gray-700">{c.attachedFiles.length} file(s)</span>
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
 
           {selectedStaff && (
             <div className="bg-white rounded-xl border border-gray-200 shadow-sm overflow-hidden">
@@ -1312,10 +1566,6 @@ ${criterionComments.expectedResults || (scores.expectedResults === 1.0 ? 'No com
                     <div className="flex justify-between items-center font-black text-[#0D2B55] text-xs">
                       <span>Total Calculation :</span>
                       <span className="font-bold">{ratedCount > 0 ? rawIPRF.toFixed(3) : '0.000'}</span>
-                    </div>
-                    <div className="flex justify-between items-center mb-1 text-gray-600 text-[10px]">
-                      <span>Final Modifier Value:</span>
-                      <span>{ratedCount > 0 ? `${scoreTarget} (${scoreBucket.toUpperCase()})` : '—'}</span>
                     </div>
                   </div>
                 </div>

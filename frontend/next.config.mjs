@@ -1,10 +1,28 @@
 /** @type {import('next').NextConfig} */
+const backendInternalUrl = (
+  process.env.BACKEND_INTERNAL_URL ||
+  process.env.API_INTERNAL_URL ||
+  'http://127.0.0.1:5000'
+).replace(/\/$/, '');
+
 const nextConfig = {
   poweredByHeader: false,
   agentRules: false,
   experimental: {
     optimizePackageImports: ['lucide-react'],
     agentUpgrade: false,
+  },
+  async rewrites() {
+    return [
+      {
+        source: '/api/:path*',
+        destination: `${backendInternalUrl}/api/:path*`,
+      },
+      {
+        source: '/uploads/:path*',
+        destination: `${backendInternalUrl}/uploads/:path*`,
+      },
+    ];
   },
   async headers() {
     return [

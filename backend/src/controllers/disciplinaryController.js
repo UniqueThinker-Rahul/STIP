@@ -15,7 +15,6 @@ const {
   deleteEvidenceFromGridFS
 } = require('../utils/evidenceStorage');
 
-const MAX_CASES_PER_EMPLOYEE = 3;
 const SIX_MONTHS_MS = 180 * 24 * 60 * 60 * 1000;
 
 const ACTION_CODE_MAP = {
@@ -75,9 +74,16 @@ const normalizeOffenceText = (str = '') =>
     .toLowerCase();
 
 const getOccurrenceLabel = (count) => {
-  if (count <= 1) return '1st occurrence';
-  if (count === 2) return '2nd occurrence';
-  return '3rd occurrence';
+  const n = Math.max(Number(count) || 1, 1);
+  if (n === 1) return '1st occurrence';
+  if (n === 2) return '2nd occurrence';
+  if (n === 3) return '3rd occurrence';
+  const mod100 = n % 100;
+  if (mod100 >= 11 && mod100 <= 13) return `${n}th occurrence`;
+  if (n % 10 === 1) return `${n}st occurrence`;
+  if (n % 10 === 2) return `${n}nd occurrence`;
+  if (n % 10 === 3) return `${n}rd occurrence`;
+  return `${n}th occurrence`;
 };
 
 const expandRangeToActions = (rangeStr = '') => {
@@ -199,9 +205,9 @@ const enrichCaseEvidence = (caseDoc) => {
 
   const hrInvestigateTimestamps = Array.isArray(raw.auditTrail)
     ? raw.auditTrail
-        .filter((a) => String(a?.action || '').toLowerCase().includes('investigation') && a?.timestamp)
-        .map((a) => new Date(a.timestamp).getTime())
-        .filter((t) => !Number.isNaN(t))
+      .filter((a) => String(a?.action || '').toLowerCase().includes('investigation') && a?.timestamp)
+      .map((a) => new Date(a.timestamp).getTime())
+      .filter((t) => !Number.isNaN(t))
     : [];
 
   const allSet = new Set();
@@ -382,7 +388,7 @@ exports.getCaseEligibilityPreview = async (req, res) => {
     const referenceDate = req.query?.dateRaised ? new Date(req.query.dateRaised) : new Date();
     const qualifyingCases = await getQualifyingEmployeeCases(employeeId, referenceDate);
     const qualifyingCaseCount = qualifyingCases.length;
-    const isFourthCaseBlocked = qualifyingCaseCount >= MAX_CASES_PER_EMPLOYEE;
+    const isFourthCaseBlocked = false;
 
     const offencesCatalog = await Offence.find({}).lean();
 
@@ -392,8 +398,8 @@ exports.getCaseEligibilityPreview = async (req, res) => {
         Array.isArray(c.offences) &&
         c.offences.some(o => normalizeOffenceText(o?.offence) === targetNorm)
       ).length;
-      const nextOccurrenceNumber = Math.min(priorSameCount + 1, 3);
-      const rec = resolveOffenceRecommendation(offDoc, nextOccurrenceNumber);
+      const nextOccurrenceNumber = priorSameCount + 1;
+      const rec = resolveOffenceRecommendation(offDoc, Math.min(nextOccurrenceNumber, 3));
 
       return {
         offenceId: offDoc.id,
@@ -411,7 +417,7 @@ exports.getCaseEligibilityPreview = async (req, res) => {
       success: true,
       data: {
         qualifyingCaseCount,
-        maxCasesAllowed: MAX_CASES_PER_EMPLOYEE,
+        maxCasesAllowed: null,
         isFourthCaseBlocked,
         qualifyingCases,
         offenceBreakdown
@@ -435,12 +441,6 @@ exports.createCase = async (req, res) => {
     const status = req.body.status;
 
     const qualifyingCases = await getQualifyingEmployeeCases(employeeId, dateRaised || new Date());
-    if (status !== 'DRAFT' && qualifyingCases.length >= MAX_CASES_PER_EMPLOYEE) {
-      return res.status(400).json({
-        success: false,
-        message: 'A 4th disciplinary case cannot be created for this employee within the 6-month window.'
-      });
-    }
 
     const offencesCatalog = await Offence.find({}).lean();
     const enrichedOffences = Array.isArray(offences)
@@ -450,11 +450,11 @@ exports.createCase = async (req, res) => {
           Array.isArray(c.offences) &&
           c.offences.some(o => normalizeOffenceText(o?.offence) === targetNorm)
         ).length;
-        const occurrenceNumber = Math.min(priorSameCount + 1, 3);
+        const occurrenceNumber = priorSameCount + 1;
         const occurrenceLabel = getOccurrenceLabel(occurrenceNumber);
 
         const matchedDoc = offencesCatalog.find(d => normalizeOffenceText(d.offence) === targetNorm);
-        const { recommendedActions } = resolveOffenceRecommendation(matchedDoc, occurrenceNumber);
+        const { recommendedActions } = resolveOffenceRecommendation(matchedDoc, Math.min(occurrenceNumber, 3));
         const chosenAction =
           offItem?.action && (recommendedActions.length === 0 || recommendedActions.includes(offItem.action))
             ? offItem.action
@@ -612,18 +612,6 @@ exports.submitToHR = async (req, res) => {
     const existingCase = await DisciplinaryCase.findOne({ _id: id, raisedBy: req.user.id, status: 'DRAFT' });
     if (!existingCase) {
       return res.status(404).json({ success: false, message: 'Draft not found or unauthorized.' });
-    }
-
-    const qualifyingCases = await getQualifyingEmployeeCases(
-      existingCase.employeeId,
-      existingCase.dateRaised || new Date(),
-      existingCase._id
-    );
-    if (qualifyingCases.length >= MAX_CASES_PER_EMPLOYEE) {
-      return res.status(400).json({
-        success: false,
-        message: 'A 4th disciplinary case cannot be submitted for this employee within the 6-month window.'
-      });
     }
 
     const offenceCount = Array.isArray(existingCase.offences) ? existingCase.offences.length : 0;
@@ -975,18 +963,6 @@ exports.updateCase = async (req, res) => {
     const isSerious = req.body.isSerious === 'true';
     const status = req.body.status;
 
-    const qualifyingCases = await getQualifyingEmployeeCases(
-      existingDraft.employeeId,
-      dateRaised || existingDraft.dateRaised || new Date(),
-      existingDraft._id
-    );
-    if (status !== 'DRAFT' && qualifyingCases.length >= MAX_CASES_PER_EMPLOYEE) {
-      return res.status(400).json({
-        success: false,
-        message: 'A 4th disciplinary case cannot be created for this employee within the 6-month window.'
-      });
-    }
-
     // Handle files: Keep old ones not deleted, store newly uploaded buffers in MongoDB GridFS
     const retainedFiles = req.body.retainedFiles ? JSON.parse(req.body.retainedFiles) : [];
     const removedFiles = (existingDraft.attachedFiles || []).filter(f => !retainedFiles.includes(f));
@@ -1203,11 +1179,11 @@ exports.recordInvestigation = async (req, res) => {
 
     const pushPayload = newAttachedFiles.length > 0
       ? {
-          auditTrail: auditEntry,
-          attachedFiles: { $each: newAttachedFiles },
-          hrAdminEvidence: { $each: newAttachedFiles },
-          evidenceDetails: { $each: newEvidenceDetails }
-        }
+        auditTrail: auditEntry,
+        attachedFiles: { $each: newAttachedFiles },
+        hrAdminEvidence: { $each: newAttachedFiles },
+        evidenceDetails: { $each: newEvidenceDetails }
+      }
       : { auditTrail: auditEntry };
 
     const updatedCase = await DisciplinaryCase.findByIdAndUpdate(
@@ -1927,12 +1903,6 @@ exports.escalateCounsellingToCase = async (req, res) => {
 
     const effectiveDate = dateRaised || new Date();
     const qualifyingCases = await getQualifyingEmployeeCases(counsellingRecord.employeeId, effectiveDate);
-    if (qualifyingCases.length >= MAX_CASES_PER_EMPLOYEE) {
-      return res.status(400).json({
-        success: false,
-        message: 'A 4th disciplinary case cannot be created for this employee within the 6-month window.'
-      });
-    }
 
     const offencesCatalog = await Offence.find({}).lean();
     const enrichedOffences = Array.isArray(offences)
@@ -1942,11 +1912,11 @@ exports.escalateCounsellingToCase = async (req, res) => {
           Array.isArray(c.offences) &&
           c.offences.some(o => normalizeOffenceText(o?.offence) === targetNorm)
         ).length;
-        const occurrenceNumber = Math.min(priorSameCount + 1, 3);
+        const occurrenceNumber = priorSameCount + 1;
         const occurrenceLabel = getOccurrenceLabel(occurrenceNumber);
 
         const matchedDoc = offencesCatalog.find(d => normalizeOffenceText(d.offence) === targetNorm);
-        const { recommendedActions } = resolveOffenceRecommendation(matchedDoc, occurrenceNumber);
+        const { recommendedActions } = resolveOffenceRecommendation(matchedDoc, Math.min(occurrenceNumber, 3));
         const chosenAction =
           offItem?.action && (recommendedActions.length === 0 || recommendedActions.includes(offItem.action))
             ? offItem.action

@@ -39,6 +39,31 @@ export default function UnifiedLogin() {
     }
   };
 
+  const storeBrowserCredentials = async (usernameValue, passwordValue, userObj) => {
+    if (
+      typeof window === 'undefined' ||
+      typeof window.PasswordCredential !== 'function' ||
+      !navigator.credentials?.store
+    ) {
+      return;
+    }
+
+    try {
+      const displayName = [userObj?.firstName, userObj?.lastName].filter(Boolean).join(' ').trim();
+      const credential = new window.PasswordCredential({
+        id: usernameValue.trim(),
+        password: passwordValue,
+        name: displayName || usernameValue.trim(),
+      });
+      await Promise.race([
+        navigator.credentials.store(credential),
+        new Promise((resolve) => setTimeout(resolve, 150)),
+      ]);
+    } catch {
+      // Ignore quietly if browser/policy restricts PasswordCredential storage
+    }
+  };
+
   const handleStandardLogin = async (e) => {
     e.preventDefault();
     setLoading(true);
@@ -56,6 +81,7 @@ export default function UnifiedLogin() {
 
       Cookies.set('stip_token', token, { expires: 1 / 48 });
       Cookies.set('stip_user', JSON.stringify(user), { expires: 1 / 48 });
+      await storeBrowserCredentials(username, password, user);
 
       if (user.isFirstLogin) {
         router.push('/change-password');
@@ -90,6 +116,7 @@ export default function UnifiedLogin() {
 
       Cookies.set('stip_token', token, { expires: 1 / 48 });
       Cookies.set('stip_user', JSON.stringify(user), { expires: 1 / 48 });
+      await storeBrowserCredentials(username, password, user);
 
       if (user.isFirstLogin) {
         router.push('/change-password');
@@ -191,19 +218,21 @@ export default function UnifiedLogin() {
 
             {error && <div className="bg-red-50 text-red-600 text-sm p-3 rounded-lg border border-red-100 mb-6 font-medium leading-relaxed">{error}</div>}
 
-            <form onSubmit={handleStandardLogin} className="space-y-4">
+            <form id="standard-login-form" name="standardLogin" action="/api/v1/auth/login" method="post" autoComplete="on" onSubmit={handleStandardLogin} className="space-y-4">
               <div>
-                <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Username (Emp ID + Year of Joining)</label>
+                <label htmlFor="standard-username" className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Username (Emp ID + Year of Joining)</label>
                 <input
-                  type="text" required value={username} onChange={(e) => setUsername(e.target.value)}
+                  id="standard-username" name="username" type="text" required value={username} onChange={(e) => setUsername(e.target.value)}
+                  autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} enterKeyHint="next"
                   className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#0D2B55]/20 focus:border-[#0D2B55] transition-all text-slate-800"
                   placeholder="e.g. 9992020"
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Password</label>
+                <label htmlFor="standard-password" className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Password</label>
                 <input
-                  type="password" required value={password} onChange={(e) => setPassword(e.target.value)}
+                  id="standard-password" name="password" type="password" required value={password} onChange={(e) => setPassword(e.target.value)}
+                  autoComplete="current-password" enterKeyHint="done"
                   className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#0D2B55]/20 focus:border-[#0D2B55] transition-all text-slate-800"
                   placeholder="••••••••"
                 />
@@ -236,19 +265,21 @@ export default function UnifiedLogin() {
 
             {error && <div className="bg-red-50 text-red-600 text-sm p-3 rounded-lg border border-red-100 mb-6">{error}</div>}
 
-            <form onSubmit={handleStaffLogin} className="space-y-4">
+            <form id="staff-login-form" name="staffLogin" action="/api/v1/auth/staff-login" method="post" autoComplete="on" onSubmit={handleStaffLogin} className="space-y-4">
               <div>
-                <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Username (Emp ID + Year of Joining)</label>
+                <label htmlFor="staff-username" className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Username (Emp ID + Year of Joining)</label>
                 <input
-                  type="text" required value={username} onChange={(e) => setUsername(e.target.value)}
+                  id="staff-username" name="username" type="text" required value={username} onChange={(e) => setUsername(e.target.value)}
+                  autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} enterKeyHint="next"
                   className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#C9A84C]/30 focus:border-[#C9A84C] transition-all text-slate-800"
                   placeholder="e.g. 3642022"
                 />
               </div>
               <div>
-                <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Password</label>
+                <label htmlFor="staff-password" className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-2">Password</label>
                 <input
-                  type="password" required value={password} onChange={(e) => setPassword(e.target.value)}
+                  id="staff-password" name="password" type="password" required value={password} onChange={(e) => setPassword(e.target.value)}
+                  autoComplete="current-password" enterKeyHint="done"
                   className="w-full px-4 py-3 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#C9A84C]/30 focus:border-[#C9A84C] transition-all text-slate-800"
                   placeholder="••••••••"
                 />
