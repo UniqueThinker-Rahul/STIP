@@ -140,7 +140,7 @@ export default function MyNotices() {
           </div>
         ) : (
           cases.map((c) => {
-            const caseId = `DC-${c._id.slice(-4).toUpperCase()}`;
+            const caseId = c.caseId || `DC-${c._id.slice(-4).toUpperCase()}`;
             const offence = c.offences?.[0] || {};
             const offenceText = offence.offence || 'Notice details pending';
             const occurrence = offence.occurrence || '1st';
@@ -242,7 +242,7 @@ export default function MyNotices() {
           <div className="bg-white rounded-lg shadow-xl w-full max-w-2xl overflow-hidden flex flex-col">
             <div className="bg-[#0f172a] px-6 py-4 flex items-center justify-between text-white">
               <h3 className="font-bold text-lg">
-                Submit Response — DC-{selectedCase._id.slice(-4).toUpperCase()}
+                Submit Response — {selectedCase.caseId || `DC-${selectedCase._id.slice(-4).toUpperCase()}`}
               </h3>
               <button onClick={closeModal} className="text-gray-300 hover:text-white"><X size={20} /></button>
             </div>

@@ -406,10 +406,12 @@ function RaiseCaseForm() {
         });
         router.push('/dashboard/manager/disciplinary/team');
       } else {
-        await api.post('/disciplinary', formData, multipartConfig);
+        const createRes = await api.post('/disciplinary', formData, multipartConfig);
+        const generatedCaseId = createRes?.data?.data?.caseId;
+        const idSuffix = generatedCaseId ? ` (Case ID: ${generatedCaseId})` : '';
         await showBlockingAlert({
           title: isDraft ? 'Draft Saved' : 'Case Submitted',
-          message: isDraft ? 'Draft successfully saved to Database!' : 'Case officially submitted to HR Database!',
+          message: isDraft ? `Draft successfully saved to Database!${idSuffix}` : `Case officially submitted to HR Database!${idSuffix}`,
           variant: 'success'
         });
 

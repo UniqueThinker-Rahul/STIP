@@ -480,7 +480,7 @@ export default function HRQueue() {
       <!DOCTYPE html>
       <html>
         <head>
-          <title>Notice of Disciplinary Charge - DC-${selectedCase?._id?.slice(-4)?.toUpperCase() || '1051'}</title>
+          <title>Notice of Disciplinary Charge - ${selectedCase?.caseId || `DC-${selectedCase?._id?.slice(-4)?.toUpperCase() || '1051'}`}</title>
           <style>
             @page { size: A4; margin: 20mm; }
             body {
@@ -620,7 +620,7 @@ export default function HRQueue() {
                 1 serious offence reported &mdash; action required while investigation is ongoing
               </div>
               <div className="text-[11px] text-[#7F1D1D] mt-0.5 font-normal">
-                DC-{alert._id.slice(-4).toUpperCase()} &middot; {alert.employeeId?.personalDetails?.firstName} {alert.employeeId?.personalDetails?.lastName} &mdash; {alert.offences?.[0]?.offence || 'Ignoring safety precautions or not using safety clothing/equipment'}
+                {alert.caseId || `DC-${alert._id.slice(-4).toUpperCase()}`} &middot; {alert.employeeId?.personalDetails?.firstName} {alert.employeeId?.personalDetails?.lastName} &mdash; {alert.offences?.[0]?.offence || 'Ignoring safety precautions or not using safety clothing/equipment'}
               </div>
             </div>
           </div>
@@ -661,7 +661,7 @@ export default function HRQueue() {
               </tr>
             ) : (
               cases.map((c) => {
-                const caseId = `DC-${c._id.slice(-4).toUpperCase()}`;
+                const caseId = c.caseId || `DC-${c._id.slice(-4).toUpperCase()}`;
                 const isSerious = c.isSerious;
                 const currentStatus = c.hrWorkflowStatus || (c.status === 'SUBMITTED_TO_HR' ? 'WITH_HR' : 'WITH_HR');
                 const { min: rangeMin, max: rangeMax } = getRangeDisplay(c);
@@ -1109,14 +1109,14 @@ export default function HRQueue() {
             <div className="px-6 py-4 flex items-center justify-between border-b border-[#E2DDD4]">
               <div className="flex items-center gap-2">
                 <h3 className="font-semibold text-sm text-[#0D2B55] tracking-tight">
-                  {activeModal === 'investigate' && `Investigation — DC-${selectedCase._id.slice(-4).toUpperCase()}`}
-                  {activeModal === 'issue-notice' && `Issue Notice — DC-${selectedCase._id.slice(-4).toUpperCase()}`}
-                  {activeModal === 'letter' && `Disciplinary Notice — DC-${selectedCase._id.slice(-4).toUpperCase()}`}
-                  {activeModal === 'record-response' && `Record response — DC-${selectedCase._id.slice(-4).toUpperCase()}`}
-                  {activeModal === 'proceed-no-response' && `Proceed without response — DC-${selectedCase._id.slice(-4).toUpperCase()}`}
-                  {activeModal === 'jury' && `Jury of Peers — DC-${selectedCase._id.slice(-4).toUpperCase()}`}
-                  {activeModal === 'forward-smt' && `Forward DC-${selectedCase._id.slice(-4).toUpperCase()} to the SMT`}
-                  {activeModal === 'forward-ceo' && `Forward DC-${selectedCase._id.slice(-4).toUpperCase()} to the CEO`}
+                  {activeModal === 'investigate' && `Investigation — ${selectedCase.caseId || `DC-${selectedCase._id.slice(-4).toUpperCase()}`}`}
+                  {activeModal === 'issue-notice' && `Issue Notice — ${selectedCase.caseId || `DC-${selectedCase._id.slice(-4).toUpperCase()}`}`}
+                  {activeModal === 'letter' && `Disciplinary Notice — ${selectedCase.caseId || `DC-${selectedCase._id.slice(-4).toUpperCase()}`}`}
+                  {activeModal === 'record-response' && `Record response — ${selectedCase.caseId || `DC-${selectedCase._id.slice(-4).toUpperCase()}`}`}
+                  {activeModal === 'proceed-no-response' && `Proceed without response — ${selectedCase.caseId || `DC-${selectedCase._id.slice(-4).toUpperCase()}`}`}
+                  {activeModal === 'jury' && `Jury of Peers — ${selectedCase.caseId || `DC-${selectedCase._id.slice(-4).toUpperCase()}`}`}
+                  {activeModal === 'forward-smt' && `Forward ${selectedCase.caseId || `DC-${selectedCase._id.slice(-4).toUpperCase()}`} to the SMT`}
+                  {activeModal === 'forward-ceo' && `Forward ${selectedCase.caseId || `DC-${selectedCase._id.slice(-4).toUpperCase()}`} to the CEO`}
                 </h3>
               </div>
               <button
@@ -1353,7 +1353,7 @@ export default function HRQueue() {
                         <p className="text-gray-500 text-xs mt-0.5">Human Resources Office</p>
                       </div>
                       <div className="text-right text-gray-600 text-xs">
-                        <div>Ref: DC-{selectedCase._id.slice(-4).toUpperCase()}</div>
+                        <div>Ref: {selectedCase.caseId || `DC-${selectedCase._id.slice(-4).toUpperCase()}`}</div>
                         <div className="mt-0.5">
                           Date: {selectedCase.noticeDate ? new Date(selectedCase.noticeDate).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '21 Jun 2026'}
                         </div>

@@ -25,6 +25,12 @@ const auditTrailSchema = new mongoose.Schema({
 }, { _id: false });
 
 const disciplinaryCaseSchema = new mongoose.Schema({
+  caseId: {
+    type: String,
+    trim: true,
+    unique: true,
+    sparse: true
+  },
   employeeId: {
     type: mongoose.Schema.Types.ObjectId,
     ref: 'User',

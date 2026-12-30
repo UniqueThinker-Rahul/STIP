@@ -7,6 +7,7 @@ const User = require('../models/User');
 const Counselling = require('../models/Counselling'); // Moved cleanly to the top
 const AuditLog = require('../models/AuditLog');
 const { Offence } = require('../models/Offence');
+const { SystemConfig } = require('../models/SystemConfig');
 const { ensureAndFetchPropertyItems } = require('./propertyController');
 const eventBus = require('../events/eventBus');
 const {
@@ -250,6 +251,54 @@ const enrichCaseEvidence = (caseDoc) => {
   };
 };
 
+const formatDisciplinaryCaseCode = (caseDoc) => {
+  if (!caseDoc) return '';
+  if (caseDoc.caseId && String(caseDoc.caseId).trim()) return String(caseDoc.caseId).trim();
+  return caseDoc._id ? `DC-${String(caseDoc._id).slice(-4).toUpperCase()}` : '';
+};
+
+const generateNextDisciplinaryCaseId = async (referenceDate = new Date()) => {
+  const ref = new Date(referenceDate);
+  const fullYear = Number.isNaN(ref.getTime()) ? new Date().getFullYear() : ref.getFullYear();
+  const yy = String(fullYear).slice(-2);
+  const prefix = `DC${yy}`;
+  const seqKey = `disciplinary_case_seq_${yy}`;
+
+  // Seed sequence counter from any existing DC<YY><NNN> cases if not initialized yet
+  const existingCounter = await SystemConfig.findOne({ key: seqKey });
+  if (!existingCounter) {
+    const existingWithPrefix = await DisciplinaryCase.find({
+      caseId: { $regex: `^${prefix}\\d+$` }
+    }).select('caseId').lean();
+
+    let maxSeq = 0;
+    existingWithPrefix.forEach((doc) => {
+      const num = parseInt(String(doc.caseId).slice(prefix.length), 10);
+      if (!Number.isNaN(num) && num > maxSeq) maxSeq = num;
+    });
+
+    try {
+      await SystemConfig.create({ key: seqKey, value: { seq: maxSeq } });
+    } catch (dupErr) {
+      // Ignore concurrent counter creation race
+    }
+  }
+
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const updatedCounter = await SystemConfig.findOneAndUpdate(
+      { key: seqKey },
+      { $inc: { 'value.seq': 1 } },
+      { new: true, upsert: true }
+    );
+    const seqNum = Number(updatedCounter?.value?.seq) || 1;
+    const candidate = `${prefix}${String(seqNum).padStart(3, '0')}`;
+    const alreadyExists = await DisciplinaryCase.exists({ caseId: candidate });
+    if (!alreadyExists) return candidate;
+  }
+
+  return `${prefix}${String(Date.now()).slice(-4)}`;
+};
+
 const emitDisciplinaryNotification = ({
   caseDoc,
   senderId,
@@ -270,7 +319,7 @@ const emitDisciplinaryNotification = ({
 
   setImmediate(async () => {
     try {
-      const caseCode = `DC-${String(caseDoc._id).slice(-4).toUpperCase()}`;
+      const caseCode = formatDisciplinaryCaseCode(caseDoc);
       let empName = 'Staff Member';
       let empId = 'N/A';
 
@@ -492,7 +541,10 @@ exports.createCase = async (req, res) => {
       )
     ];
 
+    const caseId = await generateNextDisciplinaryCaseId(new Date());
+
     const newCase = new DisciplinaryCase({
+      caseId,
       employeeId,
       raisedBy: req.user.id,
       offences: enrichedOffences,
@@ -580,7 +632,7 @@ exports.getMyCases = async (req, res) => {
       const ev = enrichCaseEvidence(c);
       return {
         _id: c._id,
-        caseId: `DC-${c._id.toString().slice(-4).toUpperCase()}`,
+        caseId: formatDisciplinaryCaseCode(c),
         employeeId: c.employeeId,
         employeeName: `${c.employeeId?.personalDetails?.firstName || ''} ${c.employeeId?.personalDetails?.lastName || ''}`.trim(),
         jobTitle: c.employeeId?.employmentDetails?.jobTitle || '',
@@ -810,7 +862,7 @@ exports.getPropertiesToRetrieve = async (req, res) => {
 
       return {
         _id: c._id,
-        caseId: `DC-${c._id.toString().slice(-4).toUpperCase()}`,
+        caseId: formatDisciplinaryCaseCode(c),
         employeeName: `${c.employeeId?.personalDetails?.firstName || ''} ${c.employeeId?.personalDetails?.lastName || ''}`.trim() || 'Unknown Employee',
         jobTitle: empDetails.jobTitle || '—',
         department,
@@ -916,7 +968,7 @@ exports.savePropertyRetrieval = async (req, res) => {
       success: true,
       data: {
         _id: updatedCase._id,
-        caseId: `DC-${updatedCase._id.toString().slice(-4).toUpperCase()}`,
+        caseId: formatDisciplinaryCaseCode(updatedCase),
         employeeName: `${updatedCase.employeeId?.personalDetails?.firstName || ''} ${updatedCase.employeeId?.personalDetails?.lastName || ''}`.trim() || 'Unknown Employee',
         jobTitle: empDetails.jobTitle || '—',
         department: empDetails.department || empDetails.officeLocation || updatedCase.employeeId?.companyCode || '—',
@@ -1063,7 +1115,7 @@ exports.getHrQueue = async (req, res) => {
     }
 
     const cases = await DisciplinaryCase.find(filter)
-      .populate('employeeId', 'personalDetails employmentDetails')
+      .populate('employeeId', 'personalDetails employmentDetails companyCode')
       .populate('raisedBy', 'personalDetails employmentDetails')
       .sort({ updatedAt: -1 })
       .lean();
@@ -1818,10 +1870,10 @@ exports.getMyCounsellings = async (req, res) => {
 
     const escalatedCases = await DisciplinaryCase.find({
       escalatedFromCounsellingId: { $in: records.map(r => r._id) }
-    }).select('_id escalatedFromCounsellingId').lean();
+    }).select('_id caseId escalatedFromCounsellingId').lean();
 
     const caseByCounsellingId = new Map(
-      escalatedCases.map(c => [String(c.escalatedFromCounsellingId), `DC-${c._id.toString().slice(-4).toUpperCase()}`])
+      escalatedCases.map(c => [String(c.escalatedFromCounsellingId), formatDisciplinaryCaseCode(c)])
     );
 
     const formatted = records.map((rec, idx) => {
@@ -1945,7 +1997,10 @@ exports.escalateCounsellingToCase = async (req, res) => {
       'Line Manager'
     );
 
+    const nextCaseId = await generateNextDisciplinaryCaseId(new Date());
+
     const newCase = new DisciplinaryCase({
+      caseId: nextCaseId,
       employeeId: counsellingRecord.employeeId,
       raisedBy: req.user.id || userId,
       escalatedFromCounsellingId: counsellingRecord._id,
@@ -1962,7 +2017,7 @@ exports.escalateCounsellingToCase = async (req, res) => {
 
     await newCase.save();
 
-    const caseCode = `DC-${newCase._id.toString().slice(-4).toUpperCase()}`;
+    const caseCode = formatDisciplinaryCaseCode(newCase);
     await Counselling.findByIdAndUpdate(id, {
       isEscalated: true,
       escalatedCaseId: caseCode,
@@ -2033,7 +2088,7 @@ exports.getAllCasesForIctAdmin = async (req, res) => {
     }
 
     const cases = await DisciplinaryCase.find()
-      .populate('employeeId', 'personalDetails employmentDetails employeeId staffId email name')
+      .populate('employeeId', 'personalDetails employmentDetails companyCode employeeId staffId email name')
       .populate('raisedBy', 'personalDetails employmentDetails name email')
       .populate('smtMember', 'personalDetails employmentDetails name')
       .populate('ceoDecisionBy', 'personalDetails employmentDetails name')
@@ -2133,7 +2188,7 @@ exports.deleteCaseByIctAdmin = async (req, res) => {
       });
     }
 
-    const caseCode = `DC-${targetCase._id.toString().slice(-4).toUpperCase()}`;
+    const caseCode = formatDisciplinaryCaseCode(targetCase);
     const empName = `${targetCase.employeeId?.personalDetails?.firstName || ''} ${targetCase.employeeId?.personalDetails?.lastName || ''}`.trim()
       || targetCase.employeeId?.name || 'Unknown Employee';
 

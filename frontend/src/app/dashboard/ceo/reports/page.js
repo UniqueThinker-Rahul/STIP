@@ -6,6 +6,12 @@ import * as XLSX from 'xlsx';
 import api from '../../../../lib/api';
 import { getRawIprfScore } from '../../../../lib/iprf';
 import usePersistentFilter from '../../../../hooks/usePersistentFilter';
+import {
+  fetchDisciplinaryCases,
+  buildDisciplinaryReportData,
+  DISCIPLINARY_PDF_COLUMN_STYLES
+} from '../../../../lib/disciplinaryReport';
+import DisciplinaryReportCard from '../../../../components/DisciplinaryReportCard';
 
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
@@ -508,6 +514,11 @@ export default function CEOReports() {
   const [annualYearInput, setAnnualYearInput] = useState('');
   const [checkedAnnualYear, setCheckedAnnualYear] = useState('');
   const [annualYearStatus, setAnnualYearStatus] = useState('');
+
+  // Disciplinary Report filter states
+  const [selectedDisciplinaryYear, setSelectedDisciplinaryYear] = useState('ALL');
+  const [selectedDisciplinaryQuarter, setSelectedDisciplinaryQuarter] = useState('ALL');
+  const [isManualDisciplinaryYear, setIsManualDisciplinaryYear] = useState(false);
 
   const [loading, setLoading] = useState(true);
   const [exportingState, setExportingState] = useState({ key: null, format: null });
@@ -1037,7 +1048,7 @@ export default function CEOReports() {
   };
 
   const handleDownload = async (reportType, format) => {
-    if (!selectedQuarterId && reportType !== 'performance' && reportType !== 'quarterly_performance' && reportType !== 'manager_comments') {
+    if (!selectedQuarterId && reportType !== 'performance' && reportType !== 'quarterly_performance' && reportType !== 'manager_comments' && reportType !== 'disciplinary') {
       return setModal({
         show: true,
         icon: '⚠️',
@@ -1111,9 +1122,11 @@ export default function CEOReports() {
         : `/company-metrics/${currentQuarter?.year || '2026'}`;
 
       const [appRes, usersRes, metricsRes] = await Promise.all([
-        api.get('/appraisals').catch(() => ({ data: { data: [] } })),
+        reportType === 'disciplinary'
+          ? Promise.resolve({ data: { data: [] } })
+          : api.get('/appraisals').catch(() => ({ data: { data: [] } })),
         api.get('/users').catch(() => ({ data: { data: [] } })),
-        reportType === 'quarterly_performance' || reportType === 'manager_comments'
+        reportType === 'quarterly_performance' || reportType === 'manager_comments' || reportType === 'disciplinary'
           ? Promise.resolve({ data: { data: null } })
           : api.get(metricsUrl).catch(() => ({ data: { data: null } }))
       ]);
@@ -1531,6 +1544,21 @@ export default function CEOReports() {
         ]);
       }
 
+      // 10. Disciplinary Report
+      if (reportType === 'disciplinary') {
+        const discCases = await fetchDisciplinaryCases();
+        const discReport = buildDisciplinaryReportData({
+          cases: discCases,
+          users: allUsers,
+          quarters: freshQuartersList,
+          filterQuarter: selectedDisciplinaryQuarter,
+          filterYear: selectedDisciplinaryYear
+        });
+        title = discReport.title;
+        columns = discReport.columns;
+        rows = discReport.rows;
+      }
+
       if (rows.length === 0) {
         return setModal({
           show: true,
@@ -1540,7 +1568,9 @@ export default function CEOReports() {
             ? `No employee appraisal records found with rating level (${RATING_DEFINITIONS[selectedPerformanceFilter]?.fullLabel || 'selected rating'}) for the year ${activePerformanceYear} (${selectedPerformanceQuarter}).`
             : reportType === 'manager_comments'
               ? 'No employees with rating below 1 match the selected filter.'
-              : 'No records were found for the selected quarter.'
+              : reportType === 'disciplinary'
+                ? 'No disciplinary cases match the selected year and quarter filter.'
+                : 'No records were found for the selected quarter.'
         });
       }
 
@@ -1702,10 +1732,26 @@ export default function CEOReports() {
             head: [columns],
             body: rows,
             theme: 'striped',
-            headStyles: { fillColor: [13, 43, 85], textColor: 255, fontSize: 9, fontStyle: 'bold' },
-            bodyStyles: { fontSize: 8, textColor: 50 },
+            headStyles: {
+              fillColor: [13, 43, 85],
+              textColor: 255,
+              fontSize: reportType === 'disciplinary' ? 7.5 : 9,
+              fontStyle: 'bold'
+            },
+            bodyStyles: {
+              fontSize: reportType === 'disciplinary' ? 7.5 : 8,
+              textColor: 50
+            },
             alternateRowStyles: { fillColor: [245, 248, 250] },
-            styles: { cellPadding: 2, overflow: 'linebreak' }
+            styles: {
+              cellPadding: 2,
+              overflow: 'linebreak',
+              ...(reportType === 'disciplinary' ? { valign: 'top' } : {})
+            },
+            ...(reportType === 'disciplinary' ? {
+              columnStyles: DISCIPLINARY_PDF_COLUMN_STYLES,
+              rowPageBreak: 'avoid'
+            } : {})
           });
         }
 
@@ -2173,6 +2219,18 @@ export default function CEOReports() {
             </button>
           </div>
         </div>
+
+        {/* Card 10: Disciplinary Report */}
+        <DisciplinaryReportCard
+          year={selectedDisciplinaryYear}
+          onYearChange={setSelectedDisciplinaryYear}
+          isManualYear={isManualDisciplinaryYear}
+          onToggleManualYear={setIsManualDisciplinaryYear}
+          quarter={selectedDisciplinaryQuarter}
+          onQuarterChange={setSelectedDisciplinaryQuarter}
+          exportingState={exportingState}
+          onDownload={handleDownload}
+        />
 
       </div>
 

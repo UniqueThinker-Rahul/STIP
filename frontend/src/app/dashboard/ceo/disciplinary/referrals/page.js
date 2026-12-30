@@ -534,7 +534,7 @@ export default function CEOReferrals() {
 
               <div className="bg-[#0f172a] px-6 py-4 flex items-center justify-between text-white shrink-0">
                 <h3 className="font-bold text-lg">
-                  Full case history — DC-{selectedCase._id.slice(-4).toUpperCase()}
+                  Full case history — {selectedCase.caseId || `DC-${selectedCase._id.slice(-4).toUpperCase()}`}
                 </h3>
                 <button onClick={closeModal} className="text-gray-300 hover:text-white"><X size={20} /></button>
               </div>
@@ -768,7 +768,7 @@ export default function CEOReferrals() {
 
               <div className="flex justify-between items-center px-6 py-5 border-b border-gray-200">
                 <h3 className="font-bold text-[18px] text-[#0f172a]">
-                  CEO decision — DC-{selectedCase._id.slice(-4).toUpperCase()}
+                  CEO decision — {selectedCase.caseId || `DC-${selectedCase._id.slice(-4).toUpperCase()}`}
                 </h3>
                 <button onClick={closeModal} className="text-gray-400 hover:text-gray-800 transition-colors"><X size={20} /></button>
               </div>

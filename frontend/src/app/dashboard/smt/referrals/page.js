@@ -60,7 +60,7 @@ const normalizeCase = (rawCase, dbOffences = []) => {
 
   return {
     _id: rawCase._id,
-    caseCode: rawCase.caseCode || `DC-${String(rawCase._id || '').slice(-4).toUpperCase()}`,
+    caseCode: rawCase.caseId || rawCase.caseCode || `DC-${String(rawCase._id || '').slice(-4).toUpperCase()}`,
     hrWorkflowStatus: rawCase.hrWorkflowStatus || 'WITH_SMT',
     employee: {
       name: rawCase?.employee?.name || `${firstName} ${lastName}`.trim(),

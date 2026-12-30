@@ -300,10 +300,10 @@ exports.getExecutivePortfolioOversight = async (req, res) => {
 
     const escalatedCases = await DisciplinaryCase.find({
       escalatedFromCounsellingId: { $in: rawCounsellings.map((r) => r._id) }
-    }).select('_id escalatedFromCounsellingId').lean();
+    }).select('_id caseId escalatedFromCounsellingId').lean();
 
     const caseByCounsellingId = new Map(
-      escalatedCases.map((ec) => [String(ec.escalatedFromCounsellingId), `DC-${String(ec._id).slice(-4).toUpperCase()}`])
+      escalatedCases.map((ec) => [String(ec.escalatedFromCounsellingId), ec.caseId || `DC-${String(ec._id).slice(-4).toUpperCase()}`])
     );
 
     const formattedCounsellings = rawCounsellings.map((rec, idx) => {
